@@ -6,6 +6,7 @@ use App\Http\Controllers\Auth\ForgotPasswordController;
 use App\Http\Controllers\Auth\ResetPasswordController;
 use App\Http\Controllers\CourseregController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\FailPenghantaranController;
 use App\Http\Controllers\KehadiranController;
 use App\Http\Controllers\LaporanSIGController;
 use App\Http\Controllers\LoginController;
@@ -124,10 +125,13 @@ Route::middleware(['auth'])->group(function () {
     Route::middleware('role:2,3')->group(function () {
         Route::get('/kehadiran', [KehadiranController::class, 'index'])->name('kehadiran');
         Route::get('/kehadiran/rekod/{id}', [KehadiranController::class, 'rekodKehadiran'])->name('kehadiran.rekod');
-        Route::post('/kehadiran/rekod/{id}', [KehadiranController::class, 'simpanKehadiran'])->name('kehadiran.simpan');
     });
 
-    // Create & Delete Perjumpaan (MT - Role 3)
+    // Simpan Kehadiran, Create & Delete Perjumpaan (MT - Role 3, disemak dalam controller)
+    Route::post('/kehadiran/rekod/{id}', [KehadiranController::class, 'simpanKehadiran'])
+        ->middleware('role:3')
+        ->name('kehadiran.simpan');
+
     Route::post('/kehadiran/perjumpaan', [KehadiranController::class, 'storePerjumpaan'])
         ->middleware('role:3')
         ->name('kehadiran.storePerjumpaan');
@@ -151,9 +155,7 @@ Route::middleware(['auth'])->group(function () {
         return response()->file($path);
     })->name('file.tugasan')->where('filename', '[^/]+');
 
-    Route::get('/file/penghantaran/{filename}', function ($filename) {
-        $path = storage_path('app/private/lampiran_penghantaran/' . $filename);
-        if (!file_exists($path)) abort(404);
-        return response()->file($path);
-    })->name('file.penghantaran')->where('filename', '[^/]+');
+    // Hanya pemilik penghantaran atau penyelaras SIG berkenaan
+    Route::get('/file/penghantaran/{filename}', [FailPenghantaranController::class, 'show'])
+        ->name('file.penghantaran')->where('filename', '[^/]+');
 });
