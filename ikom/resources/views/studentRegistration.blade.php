@@ -213,7 +213,7 @@
             return;
         }
 
-        fetch(`/registration/fetch-student`, {
+        fetch(`{{ route("registration.fetch") }}`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -244,7 +244,7 @@
     function registerIndividual() {
         const matric = document.getElementById('student_matric').textContent;
 
-        fetch(`/registration/individual`, {
+        fetch(`{{ route("registration.individual") }}`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -325,7 +325,7 @@
         const formData = new FormData();
         formData.append('csv_file', selectedFile);
 
-        fetch(`/registration/bulk`, {
+        fetch(`{{ route("registration.bulk") }}`, {
             method: 'POST',
             headers: {
                 'X-CSRF-TOKEN': csrfToken

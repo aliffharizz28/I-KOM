@@ -246,7 +246,7 @@
         }
         
         // Set update mode parameters
-        document.getElementById('tugasanForm').action = "/tugasan/" + id;
+        document.getElementById('tugasanForm').action = "{{ url('/tugasan') }}/" + id;
         document.getElementById('formMethod').disabled = false;
         document.getElementById('formMethod').value = 'PUT';
         
@@ -267,7 +267,7 @@
         document.getElementById('detailCount').textContent = count;
         
         // Update URL for "Semak Tugasan Pelajar"
-        document.getElementById('btnSemakTugasan').href = "/semakanTugasan/" + id;
+        document.getElementById('btnSemakTugasan').href = "{{ url('/semakanTugasan') }}/" + id;
         
         if (status === 'Aktif') {
             document.getElementById('detailStatus').innerHTML = '<span class="status-badge status-aktif">Aktif</span>';

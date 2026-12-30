@@ -170,6 +170,11 @@
 <script>
     // Define global configuration required by the external script
     const csrfToken = '{{ csrf_token() }}';
+    const penyelarasUrl = {
+        simpan: '{{ route("penyelarasSigRegistration.store") }}',
+        kemaskini: '{{ route("penyelarasSigRegistration.update") }}',
+        padam: '{{ route("penyelarasSigRegistration.delete") }}',
+    };
 </script>
 <script src="{{ asset('js/penyelarasSig.js') }}?v={{ filemtime(public_path('js/penyelarasSig.js')) }}"></script>
 @endsection

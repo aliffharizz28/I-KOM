@@ -13,7 +13,6 @@
   <img src="https://img.shields.io/badge/PHP-8.2-777BB4?logo=php&logoColor=white" alt="PHP 8.2">
   <img src="https://img.shields.io/badge/Laravel-12-FF2D20?logo=laravel&logoColor=white" alt="Laravel 12">
   <img src="https://img.shields.io/badge/MySQL-database-4479A1?logo=mysql&logoColor=white" alt="MySQL">
-  <img src="https://img.shields.io/badge/GitHub_Actions-deployment-2088FF?logo=githubactions&logoColor=white" alt="GitHub Actions">
 </p>
 
 <p align="center">
@@ -74,7 +73,7 @@ I-KOM is my Final Year Project at the Faculty of Information Science and Technol
 - **Semester scoping.** Only one course session is active at a time. Registration, assignments, meetings and marking work against that session, and earlier semesters stay stored.
 - **Two-step attendance.** A student leader records attendance and the coordinator verifies it. Only verified meetings count towards marks.
 - **Access control.** Route groups are protected by role middleware. Passwords are hashed with bcrypt, login and password reset are rate limited, and uploaded files are kept in private storage behind login.
-- **Automatic deployment.** A push to `main` triggers a GitHub Actions workflow that updates the server over SSH, runs migrations and rebuilds the caches.
+- **Subfolder deployment.** A build script packages the app for the FTSM server, where it runs under a subfolder with the application code and settings blocked from the browser.
 
 ## Architecture
 
@@ -103,7 +102,7 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    G["Push to main"] --> A["GitHub Actions"] -->|SSH| D["DigitalOcean server"] --> T["Pull, install, migrate, cache"]
+    G["Git repository"] --> B["Build script"] --> P["Package: public files + blocked app folder"] -->|FTP| D["FTSM server"]
 ```
 
 | Layer | Technology |
@@ -113,7 +112,7 @@ flowchart LR
 | Database | MySQL / MariaDB with Eloquent ORM |
 | Documents | DomPDF for PDF reports, Excel-compatible exports |
 | Email | Laravel Mail over SMTP, queued |
-| Deployment | GitHub Actions to a DigitalOcean server |
+| Deployment | Build script and FTP to the FTSM server (Apache, MariaDB) |
 
 ## Use cases
 
@@ -312,7 +311,7 @@ Open <http://localhost:8000> to see the login page. Emails are written to the lo
 
 ```text
 I-KOM/
-├── .github/workflows/     Deployment workflow
+├── deploy/ftsm/           Build script for the FTSM server
 ├── docs/images/           README images
 └── ikom/                  Laravel application
     ├── app/Http/          Controllers and role middleware

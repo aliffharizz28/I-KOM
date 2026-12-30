@@ -55,7 +55,7 @@ function closeDeleteModal() {
 function confirmDelete() {
     if (!currentDeletePid) return;
 
-    fetch('/penyelarasSigRegistration/delete', {
+    fetch(penyelarasUrl.padam, {
         method: 'DELETE',
         headers: {
             'Content-Type': 'application/json',
@@ -86,7 +86,7 @@ function submitForm() {
         return;
     }
 
-    let fetchUrl = action === 'add' ? '/penyelarasSigRegistration/store' : '/penyelarasSigRegistration/update';
+    let fetchUrl = action === 'add' ? penyelarasUrl.simpan : penyelarasUrl.kemaskini;
     let fetchMethod = action === 'add' ? 'POST' : 'PUT';
 
     fetch(fetchUrl, {
