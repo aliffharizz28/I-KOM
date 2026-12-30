@@ -7,10 +7,14 @@ $repo = dirname(__DIR__, 2);
 $out = $argv[1] ?? exit("Guna: php deploy/ftsm/build.php <folder-output-baharu>\n");
 if (file_exists($out)) exit("Folder sudah wujud, pilih nama lain: $out\n");
 
-$langkau = '#^(tests/|public/(index\.php|\.htaccess|serversetup\.php)$|public/pic/(students/|[a-z]?\d{5,}\.\w+$)|\.[^/]+(/|$)|(boost\.json|phpunit\.xml|package(-lock)?\.json|vite\.config\.js|README\.md)$)#i';
+$langkau = '#^(tests/|public/(index\.php|\.htaccess)$|public/pic/(students/|[a-z]?\d{5,}\.\w+$)|\.[^/]+(/|$)|(boost\.json|phpunit\.xml|package(-lock)?\.json|vite\.config\.js|README\.md)$)#i';
 
 exec('git -C '.escapeshellarg($repo).' -c core.quotepath=off ls-files ikom', $fail, $kod);
 if ($kod !== 0 || !$fail) exit("Gagal membaca senarai fail git\n");
+
+// Fail baharu yang belum di-commit tidak akan disalin, dan laman akan gagal di pelayan
+exec('git -C '.escapeshellarg($repo).' -c core.quotepath=off ls-files --others --exclude-standard ikom', $baharu);
+if ($baharu) exit("Fail berikut belum ditambah ke git:\n  ".implode("\n  ", $baharu)."\n");
 
 $salin = function (string $dari, string $ke) {
     if (!is_dir(dirname($ke))) mkdir(dirname($ke), 0775, true);
@@ -35,7 +39,8 @@ foreach (['fonts', 'framework/cache/data', 'framework/sessions', 'framework/view
     if (!glob("$d/{,.}[!.]*", GLOB_BRACE)) touch("$d/.gitignore"); // FTP tidak memuat naik folder kosong
 }
 
-passthru('composer install --no-dev --optimize-autoloader --no-interaction --no-progress --quiet --working-dir='.escapeshellarg("$out/ikom_app"), $kod);
+$composer = getenv('COMPOSER_PHAR') ? escapeshellarg(PHP_BINARY).' '.escapeshellarg(getenv('COMPOSER_PHAR')) : 'composer';
+passthru($composer.' install --no-dev --optimize-autoloader --no-interaction --no-progress --quiet --working-dir='.escapeshellarg("$out/ikom_app"), $kod);
 if ($kod !== 0) exit("composer install gagal\n");
 
 echo "Siap: $jumlah fail aplikasi dalam $out\nLetakkan .env pelayan di ikom_app/.env secara berasingan.\n";

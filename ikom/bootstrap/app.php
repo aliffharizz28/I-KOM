@@ -14,7 +14,17 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'role' => \App\Http\Middleware\CheckRole::class,
         ]);
+        // Hanya terima nama hos dalam APP_URL, supaya pautan (contohnya reset kata laluan)
+        // tidak boleh dibina dengan hos palsu
+        $middleware->trustHosts(
+            at: function () {
+                $hos = parse_url((string) config('app.url'), PHP_URL_HOST);
+                return $hos ? ['^' . preg_quote($hos) . '$'] : [];
+            },
+            subdomains: false,
+        );
         $middleware->web(append: [
+            \App\Http\Middleware\PengepalaKeselamatan::class,
             \Illuminate\Session\Middleware\AuthenticateSession::class,
         ]);
     })

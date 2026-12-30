@@ -2,17 +2,32 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-use App\Models\tugasan;
-use App\Models\penyelarassig;
-use App\Models\subkriteria;
+use App\Mail\NewAssignmentMail;
 use App\Models\kursus;
+use App\Models\pelajar;
 use App\Models\PendaftaranPelajar;
+use App\Models\penyelarassig;
+use App\Models\SigSubkriteria;
+use App\Models\subkriteria;
+use App\Models\tugasan;
+use App\Support\FailLampiran;
+use Carbon\Carbon;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 
 class tugasanController extends Controller
 {
+    private const PERATURAN = [
+        'tugasan_title' => 'required|string|max:255',
+        'tugasan_desc'  => 'required|string|max:10000',
+        'due_date'      => 'required|date_format:Y-m-d',
+        'tugasan_jenis' => 'required|in:Individu,Berkumpulan',
+        'tugasan_file'  => 'nullable|file|mimes:pdf,doc,docx,zip,jpeg,png,jpg|extensions:pdf,doc,docx,zip,jpeg,png,jpg|max:5120',
+    ];
+
     public function index()
     {
         $userId     = Auth::user()->fld_user_id;
@@ -25,7 +40,7 @@ class tugasanController extends Controller
             tugasan::where('fld_sig_id', $penyelaras->fld_sig_id)
                    ->where('fld_krs_id', $sesiAktif->fld_krs_id)
                    ->where('fld_tgs_status', 'Aktif')
-                   ->whereDate('fld_tgs_tarikh', '<', \Carbon\Carbon::today())
+                   ->whereDate('fld_tgs_tarikh', '<', Carbon::today())
                    ->update(['fld_tgs_status' => 'Tidak Aktif']);
 
             $tugasans = tugasan::withCount('penghantaran')
@@ -39,16 +54,9 @@ class tugasanController extends Controller
 
     public function store(Request $request)
     {
-        $request->validate([
-            'tugasan_title' => 'required|string|max:255',
-            'tugasan_desc'  => 'required|string',
-            'due_date'      => 'required|date',
-            'tugasan_jenis' => 'required|in:Individu,Berkumpulan',
-            'tugasan_file'  => 'nullable|file|mimes:pdf,doc,docx,zip,jpeg,png,jpg|max:5120',
-        ]);
+        $request->validate(self::PERATURAN);
 
-        $userId     = Auth::id();
-        $penyelaras = penyelarassig::where('fld_user_id', $userId)->first();
+        $penyelaras = penyelarassig::where('fld_user_id', Auth::id())->first();
         $sesiAktif  = kursus::getActive();
 
         if (!$penyelaras) {
@@ -59,46 +67,26 @@ class tugasanController extends Controller
             return back()->with('error', 'Tiada sesi kursus aktif. Sila hubungi Penyelaras Kursus.');
         }
 
-        try {
-            $savedTugasan = \Illuminate\Support\Facades\DB::transaction(function () use ($request, $penyelaras, $sesiAktif) {
-                $tugasan = new tugasan();
-                $tugasan->fld_tgs_nama   = $request->tugasan_title;
-                $tugasan->fld_tgs_desc   = $request->tugasan_desc;
-                $tugasan->fld_tgs_tarikh = $request->due_date;
-                $tugasan->fld_tgs_jenis  = $request->tugasan_jenis;
-                $tugasan->fld_sig_id     = $penyelaras->fld_sig_id;
-                $tugasan->fld_krs_id     = $sesiAktif->fld_krs_id;
+        $tugasan = new tugasan();
+        $tugasan->fld_sig_id   = $penyelaras->fld_sig_id;
+        $tugasan->fld_krs_id   = $sesiAktif->fld_krs_id;
+        $tugasan->is_published = 0;
 
-                $tugasan->fld_tgs_status = \Carbon\Carbon::parse($request->due_date)->startOfDay()->lt(\Carbon\Carbon::today())
-                    ? 'Tidak Aktif' : 'Aktif';
-
-                if ($request->hasFile('tugasan_file')) {
-                    $file     = $request->file('tugasan_file');
-                    $filename = time() . '_' . $file->getClientOriginalName();
-                    Storage::disk('local')->putFileAs('lampiran_tugasan', $file, $filename);
-                    $tugasan->fld_tgs_file = $filename;
-                }
-
-                $tugasan->is_published = 0;
-                $tugasan->save();
-
-                return $tugasan;
-            });
-        } catch (\Exception $e) {
-            \Illuminate\Support\Facades\Log::error('Tugasan Store Error: ' . $e->getMessage());
-            return back()->withInput()->with('error', 'Gagal menyimpan tugasan. Sila cuba lagi.');
+        if ($ralat = $this->ralatTajuk($tugasan, $request->tugasan_title)) {
+            return back()->withInput()->with('error', $ralat);
         }
 
-        // Create global subkriteria entry separately (non-critical, won't fail the assignment)
+        $lampiran = null;
         try {
-            $existingSub = \App\Models\subkriteria::where('fld_sub_nama', $request->tugasan_title)->first();
-            if (!$existingSub) {
-                \App\Models\subkriteria::create([
-                    'fld_sub_nama'  => $request->tugasan_title,
-                ]);
-            }
+            $lampiran = $this->simpanLampiran($request);
+            DB::transaction(function () use ($request, $tugasan, $lampiran) {
+                $this->isi($tugasan, $request, $lampiran)->save();
+                $this->pastikanSubkriteria($tugasan->fld_tgs_nama);
+            });
         } catch (\Exception $e) {
-            \Illuminate\Support\Facades\Log::warning('Subkriteria auto-create skipped: ' . $e->getMessage());
+            FailLampiran::padam($lampiran, 'lampiran_tugasan');
+            Log::error('Tugasan Store Error: ' . $e->getMessage());
+            return back()->withInput()->with('error', 'Gagal menyimpan tugasan. Sila cuba lagi.');
         }
 
         return redirect()->route('tugasan')->with('success', 'Tugasan berjaya ditambah (Status: Disembunyikan).');
@@ -106,153 +94,226 @@ class tugasanController extends Controller
 
     public function togglePublish(Request $request, $id)
     {
-        $tugasan     = tugasan::findOrFail($id);
-        $wasPublished = $tugasan->is_published;
+        $tugasan = $this->tugasanSendiri($id);
 
-        $tugasan->is_published = !$wasPublished;
+        $tugasan->is_published = !$tugasan->is_published;
         $tugasan->save();
 
-        if ($tugasan->is_published) {
-            // Check and create subkriteria when published
-            try {
-                $existingSub = \App\Models\subkriteria::where('fld_sub_nama', $tugasan->fld_tgs_nama)->first();
-                if (!$existingSub) {
-                    \App\Models\subkriteria::create([
-                        'fld_sub_nama' => $tugasan->fld_tgs_nama,
-                    ]);
-                }
-            } catch (\Exception $e) {
-                \Illuminate\Support\Facades\Log::warning('Subkriteria auto-create skipped during publish: ' . $e->getMessage());
-            }
-
-            // Notify only students enrolled in this session for this SIG
-            $sesiAktif = kursus::getActive();
-            $pelajarIds = $sesiAktif
-                ? PendaftaranPelajar::where('fld_sig_id', $tugasan->fld_sig_id)
-                    ->where('fld_krs_id', $sesiAktif->fld_krs_id)
-                    ->pluck('fld_pel_nomat')
-                : collect();
-
-            \Illuminate\Support\Facades\Log::info('[togglePublish] Publishing tugasan ID=' . $tugasan->fld_tgs_id .
-                ' | SIG=' . $tugasan->fld_sig_id .
-                ' | KRS=' . ($sesiAktif ? $sesiAktif->fld_krs_id : 'null') .
-                ' | Target pelajar count=' . $pelajarIds->count() .
-                ' | MAIL_MAILER=' . config('mail.default'));
-
-            $pelajars = \App\Models\pelajar::with('pengguna')
-                ->whereIn('fld_pel_nomat', $pelajarIds)
-                ->get();
-
-            \Illuminate\Support\Facades\Log::info('[togglePublish] Pelajar loaded: ' . $pelajars->count());
-
-            $sent   = 0;
-            $failed = 0;
-
-            //hantar emel ke pelajar
-            foreach ($pelajars as $pel) {
-                if ($pel->pengguna && !empty($pel->pengguna->fld_user_email)) {
-                    try {
-                        \Illuminate\Support\Facades\Mail::to($pel->pengguna->fld_user_email)
-                            ->send(new \App\Mail\NewAssignmentMail($tugasan));
-                        \Illuminate\Support\Facades\Log::info('[togglePublish] Mail sent to: ' . $pel->pengguna->fld_user_email);
-                        $sent++;
-                    } catch (\Exception $e) {
-                        \Illuminate\Support\Facades\Log::error('[togglePublish] Failed to send mail to ' .
-                            $pel->pengguna->fld_user_email . ': ' . $e->getMessage());
-                        $failed++;
-                    }
-                } else {
-                    \Illuminate\Support\Facades\Log::warning('[togglePublish] Skipped pelajar ' .
-                        $pel->fld_pel_nomat . ' - no email address found.');
-                }
-            }
-
-            $msg = "Tugasan telah disiarkan. Emel dihantar: {$sent}";
-            if ($failed > 0) {
-                $msg .= ", Gagal: {$failed} (semak log)";
-            }
-            return back()->with('success', $msg);
+        if (!$tugasan->is_published) {
+            return back()->with('success', 'Tugasan telah disembunyikan daripada pelajar.');
         }
 
-        return back()->with('success', 'Tugasan telah disembunyikan daripada pelajar.');
+        $this->pastikanSubkriteria($tugasan->fld_tgs_nama);
+
+        // Mailer "log" tidak menghantar e-mel sebenar, jadi jangan laporkan bahawa e-mel telah dihantar
+        if (config('mail.default') === 'log') {
+            return back()->with('success', 'Tugasan telah disiarkan.');
+        }
+
+        // Notify only students enrolled in this session for this SIG
+        $pelajars = pelajar::with('pengguna')
+            ->whereIn('fld_pel_nomat', PendaftaranPelajar::where('fld_sig_id', $tugasan->fld_sig_id)
+                ->where('fld_krs_id', $tugasan->fld_krs_id)
+                ->pluck('fld_pel_nomat'))
+            ->get();
+
+        $sent   = 0;
+        $failed = 0;
+
+        //hantar emel ke pelajar
+        foreach ($pelajars as $pel) {
+            if (empty($pel->pengguna?->fld_user_email)) {
+                continue;
+            }
+            try {
+                Mail::to($pel->pengguna->fld_user_email)->send(new NewAssignmentMail($tugasan));
+                $sent++;
+            } catch (\Exception $e) {
+                Log::error('[togglePublish] Gagal menghantar e-mel kepada ' . $pel->fld_pel_nomat . ': ' . $e->getMessage());
+                $failed++;
+            }
+        }
+
+        $msg = "Tugasan telah disiarkan. Emel dihantar: {$sent}";
+        if ($failed > 0) {
+            $msg .= ", Gagal: {$failed} (semak log)";
+        }
+        return back()->with('success', $msg);
     }
 
     public function update(Request $request, $id)
     {
-        $request->validate([
-            'tugasan_title' => 'required|string|max:255',
-            'tugasan_desc' => 'required|string',
-            'due_date' => 'required|date',
-            'tugasan_jenis' => 'required|in:Individu,Berkumpulan',
-            'tugasan_file' => 'nullable|file|mimes:pdf,doc,docx,zip,jpeg,png,jpg|max:5120',
-        ]);
+        $request->validate(self::PERATURAN);
 
+        $tugasan      = $this->tugasanSendiri($id);
+        $namaLama     = $tugasan->fld_tgs_nama;
+        $lampiranLama = $tugasan->fld_tgs_file;
+
+        if ($namaLama !== $request->tugasan_title && $ralat = $this->ralatTajuk($tugasan, $request->tugasan_title)) {
+            return back()->withInput()->with('error', $ralat);
+        }
+
+        $lampiran = null;
         try {
-            return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $id) {
-                $tugasan = tugasan::findOrFail($id);
-                $oldTitle = $tugasan->fld_tgs_nama;
-
-                $tugasan->fld_tgs_nama = $request->tugasan_title;
-                $tugasan->fld_tgs_desc = $request->tugasan_desc;
-                $tugasan->fld_tgs_tarikh = $request->due_date;
-                $tugasan->fld_tgs_jenis = $request->tugasan_jenis;
-
-                // Automatically determine status based on updated due date
-                if (\Carbon\Carbon::parse($request->due_date)->startOfDay()->lt(\Carbon\Carbon::today())) {
-                    $tugasan->fld_tgs_status = 'Tidak Aktif';
-                } else {
-                    $tugasan->fld_tgs_status = 'Aktif';
-                }
-
-                if ($request->hasFile('tugasan_file')) {
-                    $file = $request->file('tugasan_file');
-                    $filename = time() . '_' . $file->getClientOriginalName();
-                    Storage::disk('local')->putFileAs('lampiran_tugasan', $file, $filename);
-                    $tugasan->fld_tgs_file = $filename;
-                }
-
-                $tugasan->save();
+            $lampiran = $this->simpanLampiran($request);
+            DB::transaction(function () use ($request, $tugasan, $namaLama, $lampiran) {
+                $this->isi($tugasan, $request, $lampiran)->save();
 
                 // Sync with subkriteria table if title changed
-                if ($oldTitle !== $request->tugasan_title) {
-                    $existing = subkriteria::where('fld_sub_nama', $oldTitle)->first();
-                    if ($existing) {
-                        $existing->update(['fld_sub_nama' => $request->tugasan_title]);
-                    } else {
-                        subkriteria::create(['fld_sub_nama' => $request->tugasan_title]);
-                    }
-                } else {
-                    $existing = subkriteria::where('fld_sub_nama', $request->tugasan_title)->first();
-                    if (!$existing) {
-                        subkriteria::create(['fld_sub_nama' => $request->tugasan_title]);
-                    }
-                }
-
-                return redirect()->route('tugasan')->with('success', 'Tugasan berjaya dikemaskini!');
+                $namaLama === $tugasan->fld_tgs_nama
+                    ? $this->pastikanSubkriteria($namaLama)
+                    : $this->tukarNamaSubkriteria($namaLama, $tugasan);
             });
         } catch (\Exception $e) {
-            \Illuminate\Support\Facades\Log::error('Tugasan Update Error: ' . $e->getMessage());
+            FailLampiran::padam($lampiran, 'lampiran_tugasan');
+            Log::error('Tugasan Update Error: ' . $e->getMessage());
             return back()->withInput()->with('error', 'Gagal mengemaskini tugasan. Sila cuba lagi.');
         }
+
+        if ($lampiran) {
+            FailLampiran::padam($lampiranLama, 'lampiran_tugasan');
+        }
+
+        return redirect()->route('tugasan')->with('success', 'Tugasan berjaya dikemaskini!');
     }
 
     public function destroy($id)
     {
+        $tugasan = $this->tugasanSendiri($id);
+        $fail    = $tugasan->penghantaran()->pluck('fld_pgh_fail')->filter()->unique();
+
         try {
-            \Illuminate\Support\Facades\DB::transaction(function () use ($id) {
-                $tugasan = tugasan::findOrFail($id);
-                $titleToDelete = $tugasan->fld_tgs_nama;
+            DB::transaction(function () use ($tugasan) {
+                $sub = subkriteria::where('fld_sub_nama', $tugasan->fld_tgs_nama)->first();
+
+                if ($sub && !$this->dikongsi($sub, $tugasan)) {
+                    $sub->delete();
+                } elseif ($sub && $this->hanyaUntukTugasan($sub, $tugasan)) {
+                    // SIG lain masih menggunakan subkriteria ini: buang peruntukan SIG sendiri sahaja
+                    SigSubkriteria::where('fld_sig_id', $tugasan->fld_sig_id)->where('fld_sub_id', $sub->fld_sub_id)->delete();
+                }
 
                 $tugasan->delete();
-
-                // Also delete matching subkriteria entry by name
-                subkriteria::where('fld_sub_nama', $titleToDelete)->delete();
             });
-
-            return redirect()->route('tugasan')->with('success', 'Tugasan berjaya dipadam!');
         } catch (\Exception $e) {
-            \Illuminate\Support\Facades\Log::error('Tugasan Delete Error: ' . $e->getMessage());
+            Log::error('Tugasan Delete Error: ' . $e->getMessage());
             return back()->with('error', 'Gagal memadam tugasan. Sila cuba lagi.');
         }
+
+        // Rekod penghantaran dipadam bersama tugasan, jadi failnya tidak lagi boleh dicapai sesiapa
+        FailLampiran::padam($tugasan->fld_tgs_file, 'lampiran_tugasan');
+        $fail->each(fn ($nama) => FailLampiran::padam($nama, 'lampiran_penghantaran'));
+
+        return redirect()->route('tugasan')->with('success', 'Tugasan berjaya dipadam!');
+    }
+
+    // Tugasan mesti milik SIG penyelaras ini dan sesi kursus yang aktif
+    private function tugasanSendiri($id): tugasan
+    {
+        $penyelaras = penyelarassig::where('fld_user_id', Auth::id())->first();
+        $sesiAktif  = kursus::getActive();
+        abort_unless($penyelaras?->fld_sig_id && $sesiAktif, 404);
+
+        return tugasan::where('fld_sig_id', $penyelaras->fld_sig_id)
+            ->where('fld_krs_id', $sesiAktif->fld_krs_id)
+            ->findOrFail($id);
+    }
+
+    // Markah tugasan dipadankan dengan rubrik melalui tajuk, jadi tajuk mesti unik dalam SIG dan sesi ini
+    private function ralatTajuk(tugasan $tugasan, string $tajuk): ?string
+    {
+        $kunci = tugasan::kunciNama($tajuk);
+        if ($kunci === 'kehadiran') {
+            return 'Tajuk "Kehadiran" dikhaskan untuk markah kehadiran. Sila guna tajuk lain.';
+        }
+
+        $lain = tugasan::where('fld_sig_id', $tugasan->fld_sig_id)
+            ->where('fld_krs_id', $tugasan->fld_krs_id)
+            ->when($tugasan->exists, fn ($q) => $q->where('fld_tgs_id', '!=', $tugasan->fld_tgs_id))
+            ->pluck('fld_tgs_nama');
+
+        return $lain->contains(fn ($nama) => tugasan::kunciNama($nama) === $kunci)
+            ? 'Tugasan dengan tajuk ini sudah wujud. Sila guna tajuk lain.'
+            : null;
+    }
+
+    private function simpanLampiran(Request $request): ?string
+    {
+        return $request->hasFile('tugasan_file')
+            ? FailLampiran::simpan($request->file('tugasan_file'), 'lampiran_tugasan')
+            : null;
+    }
+
+    private function isi(tugasan $tugasan, Request $request, ?string $lampiran): tugasan
+    {
+        $tugasan->fld_tgs_nama   = $request->tugasan_title;
+        $tugasan->fld_tgs_desc   = $request->tugasan_desc;
+        $tugasan->fld_tgs_tarikh = $request->due_date;
+        $tugasan->fld_tgs_jenis  = $request->tugasan_jenis;
+        $tugasan->fld_tgs_status = Carbon::parse($request->due_date)->lt(Carbon::today()) ? 'Tidak Aktif' : 'Aktif';
+        if ($lampiran) {
+            $tugasan->fld_tgs_file = $lampiran;
+        }
+
+        return $tugasan;
+    }
+
+    // --- Subkriteria: senarainya dikongsi oleh semua SIG, jadi satu SIG tidak boleh mengubah rubrik SIG lain ---
+
+    private function pastikanSubkriteria(string $nama): void
+    {
+        subkriteria::firstOrCreate(['fld_sub_nama' => $nama]);
+    }
+
+    private function adaKandunganSendiri(subkriteria $sub): bool
+    {
+        return strtolower(trim($sub->fld_sub_nama)) === 'kehadiran' || $sub->descriptions()->exists();
+    }
+
+    private function dikongsi(subkriteria $sub, tugasan $tugasan): bool
+    {
+        return $this->adaKandunganSendiri($sub)
+            || SigSubkriteria::where('fld_sub_id', $sub->fld_sub_id)->where('fld_sig_id', '!=', $tugasan->fld_sig_id)->exists()
+            || tugasan::where('fld_tgs_nama', $sub->fld_sub_nama)->where('fld_tgs_id', '!=', $tugasan->fld_tgs_id)->exists();
+    }
+
+    // Benar jika peruntukan SIG ini bagi $sub wujud semata-mata kerana $tugasan
+    private function hanyaUntukTugasan(subkriteria $sub, tugasan $tugasan): bool
+    {
+        return !$this->adaKandunganSendiri($sub)
+            && !tugasan::where('fld_tgs_nama', $sub->fld_sub_nama)
+                ->where('fld_sig_id', $tugasan->fld_sig_id)
+                ->where('fld_tgs_id', '!=', $tugasan->fld_tgs_id)
+                ->exists();
+    }
+
+    private function tukarNamaSubkriteria(string $namaLama, tugasan $tugasan): void
+    {
+        $lama = subkriteria::where('fld_sub_nama', $namaLama)->first();
+        if (!$lama) {
+            $this->pastikanSubkriteria($tugasan->fld_tgs_nama);
+            return;
+        }
+
+        $baharu = subkriteria::where('fld_sub_nama', $tugasan->fld_tgs_nama)
+            ->where('fld_sub_id', '!=', $lama->fld_sub_id)
+            ->first();
+
+        if (!$baharu && !$this->dikongsi($lama, $tugasan)) {
+            $lama->update(['fld_sub_nama' => $tugasan->fld_tgs_nama]);
+            return;
+        }
+
+        $baharu ??= subkriteria::create(['fld_sub_nama' => $tugasan->fld_tgs_nama]);
+        if (!$this->hanyaUntukTugasan($lama, $tugasan)) {
+            return;
+        }
+
+        // Pindahkan markah yang telah diperuntukkan oleh SIG ini kepada nama baharu
+        $peruntukan = SigSubkriteria::where('fld_sig_id', $tugasan->fld_sig_id);
+        $sediaAda   = (clone $peruntukan)->where('fld_sub_id', $baharu->fld_sub_id)->pluck('fld_krit_id');
+        $peruntukan->where('fld_sub_id', $lama->fld_sub_id)
+            ->whereNotIn('fld_krit_id', $sediaAda)
+            ->update(['fld_sub_id' => $baharu->fld_sub_id]);
     }
 }

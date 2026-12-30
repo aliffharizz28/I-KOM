@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 
 class tugasan extends Model
@@ -20,6 +21,24 @@ class tugasan extends Model
         'fld_tgs_file',
         'fld_krs_id',
     ];
+
+    // Tarikh disemak sendiri kerana status hanya dikemas kini apabila penyelaras membuka halaman Tugasan
+    public function masihDibuka(): bool
+    {
+        return $this->fld_tgs_status === 'Aktif'
+            && Carbon::parse($this->fld_tgs_tarikh)->startOfDay()->gte(Carbon::today());
+    }
+
+    // Tugasan dan subkriteria dipadankan melalui nama; huruf besar/kecil diabaikan seperti dalam pangkalan data
+    public static function kunciNama(?string $nama): string
+    {
+        return mb_strtolower(trim((string) $nama));
+    }
+
+    public static function untukSubkriteria($tugasans, $sub): ?self
+    {
+        return $tugasans->first(fn ($t) => self::kunciNama($t->fld_tgs_nama) === self::kunciNama($sub->fld_sub_nama));
+    }
 
     // Hubungan dengan model SIG
     public function sig()

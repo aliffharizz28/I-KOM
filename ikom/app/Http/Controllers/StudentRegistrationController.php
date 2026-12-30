@@ -8,6 +8,7 @@ use App\Models\PendaftaranPelajar;
 use App\Models\kursus;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Validator;
 
 class StudentRegistrationController extends Controller
 {
@@ -17,6 +18,13 @@ class StudentRegistrationController extends Controller
     private function getActiveSesi(): ?kursus
     {
         return kursus::getActive();
+    }
+
+    private function nomatDiminta(Request $request): string
+    {
+        $matric = $request->input('matric_number');
+
+        return is_scalar($matric) ? trim((string) $matric) : '';
     }
 
     /**
@@ -46,7 +54,7 @@ class StudentRegistrationController extends Controller
      */
     public function fetchStudent(Request $request)
     {
-        $matric  = $request->input('matric_number');
+        $matric  = $this->nomatDiminta($request);
         $pelajar = pelajar::with('pengguna')->where('fld_pel_nomat', $matric)->first();
 
         if ($pelajar) {
@@ -73,12 +81,12 @@ class StudentRegistrationController extends Controller
      */
     public function registerIndividual(Request $request)
     {
-        $matric  = $request->input('matric_number');
-        $pelajar = pelajar::where('fld_pel_nomat', $matric)->first();
+        $pelajar = pelajar::where('fld_pel_nomat', $this->nomatDiminta($request))->first();
 
         if (!$pelajar) {
             return response()->json(['success' => false, 'message' => 'Pelajar tidak ditemui']);
         }
+        $matric = $pelajar->fld_pel_nomat; // Ejaan sebenar dalam pangkalan data
 
         $sesiAktif = $this->getActiveSesi();
         if (!$sesiAktif) {
@@ -99,11 +107,14 @@ class StudentRegistrationController extends Controller
             return response()->json(['success' => false, 'message' => 'Pelajar sudah didaftarkan untuk sesi ini.']);
         }
 
-        PendaftaranPelajar::create([
-            'fld_pel_nomat' => $matric,
-            'fld_krs_id'    => $sesiAktif->fld_krs_id,
-            'fld_sig_id'    => $penyelaras->fld_sig_id,
-        ]);
+        // firstOrCreate: klik berganda atau dua penyelaras serentak tidak menyebabkan ralat
+        $daftar = PendaftaranPelajar::firstOrCreate(
+            ['fld_pel_nomat' => $matric, 'fld_krs_id' => $sesiAktif->fld_krs_id],
+            ['fld_sig_id' => $penyelaras->fld_sig_id]
+        );
+        if (!$daftar->wasRecentlyCreated) {
+            return response()->json(['success' => false, 'message' => 'Pelajar sudah didaftarkan untuk sesi ini.']);
+        }
 
         return response()->json([
             'success' => true,
@@ -122,7 +133,11 @@ class StudentRegistrationController extends Controller
      */
     public function registerBulk(Request $request)
     {
-        $request->validate(['csv_file' => 'required|file|mimes:csv,txt']);
+        // Halaman ini menunggu JSON, jadi ralat dipulangkan sebagai JSON dan bukan redirect
+        $semak = Validator::make($request->all(), ['csv_file' => 'required|file|mimes:csv,txt|max:1024']);
+        if ($semak->fails()) {
+            return response()->json(['success' => false, 'message' => 'Sila muat naik fail CSV yang tidak melebihi 1 MB.']);
+        }
 
         $sesiAktif = $this->getActiveSesi();
         if (!$sesiAktif) {
@@ -138,9 +153,20 @@ class StudentRegistrationController extends Controller
         $fileHandle = fopen($file->getRealPath(), 'r');
         $registeredStudents = [];
         $errors             = [];
+        $bilangan           = 0;
         while (($row = fgetcsv($fileHandle, 1000, ',')) !== false) {
-            $matric = trim($row[0]);
+            // Excel menambah BOM di permulaan fail CSV UTF-8
+            $matric = trim(str_replace("\u{FEFF}", '', $row[0] ?? ''));
             if (empty($matric)) continue;
+
+            if (++$bilangan > 500) {
+                $errors[] = 'Hanya 500 baris pertama diproses bagi setiap fail';
+                break;
+            }
+            if (!mb_check_encoding($matric, 'UTF-8') || strlen($matric) > 50) {
+                $errors[] = "Baris $bilangan (Nombor matrik tidak sah)";
+                continue;
+            }
 
             $pelajar = pelajar::with('pengguna')->where('fld_pel_nomat', $matric)->first();
 
@@ -148,6 +174,7 @@ class StudentRegistrationController extends Controller
                 $errors[] = $matric . ' (Tidak ditemui dalam sistem)';
                 continue;
             }
+            $matric = $pelajar->fld_pel_nomat;
 
             $alreadyEnrolled = PendaftaranPelajar::where('fld_pel_nomat', $matric)
                 ->where('fld_krs_id', $sesiAktif->fld_krs_id)
@@ -158,11 +185,14 @@ class StudentRegistrationController extends Controller
                 continue;
             }
 
-            PendaftaranPelajar::create([
-                'fld_pel_nomat' => $matric,
-                'fld_krs_id'    => $sesiAktif->fld_krs_id,
-                'fld_sig_id'    => $penyelaras->fld_sig_id,
-            ]);
+            $daftar = PendaftaranPelajar::firstOrCreate(
+                ['fld_pel_nomat' => $matric, 'fld_krs_id' => $sesiAktif->fld_krs_id],
+                ['fld_sig_id' => $penyelaras->fld_sig_id]
+            );
+            if (!$daftar->wasRecentlyCreated) {
+                $errors[] = $matric . ' (Sudah didaftarkan untuk sesi ini)';
+                continue;
+            }
 
             $registeredStudents[] = [
                 'matric_number' => $pelajar->fld_pel_nomat,

@@ -18,7 +18,7 @@ class CourseregController extends Controller
         $request->validate([
             'nama_kursus' => 'required|in:Inovasi Digital,Komuniti Digital',
             'semester' => 'required|in:Semester 1,Semester 2',
-            'tahun' => 'required',
+            'tahun' => ['required', 'regex:/^20\d{2}\/20\d{2}$/'],
         ]);
 
         $exists = kursus::where('fld_krs_nama', $request->nama_kursus)

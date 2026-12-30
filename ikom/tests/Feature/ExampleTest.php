@@ -1,7 +1,7 @@
 <?php
 
-test('the application returns a successful response', function () {
+test('halaman utama membawa ke log masuk', function () {
     $response = $this->get('/');
 
-    $response->assertStatus(200);
+    $response->assertRedirect('/login');
 });

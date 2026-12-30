@@ -205,6 +205,15 @@
         renderTablePagination();
     }
 
+    // Baris jadual dibina sebagai teks supaya nama pelajar tidak dibaca sebagai HTML
+    function barisPelajar(student) {
+        const tr = document.createElement('tr');
+        ['', student.matric_number, student.name, student.program || ''].forEach(nilai => {
+            tr.insertCell().textContent = nilai;
+        });
+        return tr;
+    }
+
     // --- Individual Registration Logic ---
     function fetchStudent() {
         const matric = document.getElementById('matric_search').value.trim();
@@ -261,14 +270,7 @@
                 if (noDataRow) noDataRow.remove();
                 
                 const tbody = document.querySelector('#registered-students-table tbody');
-                const tr = document.createElement('tr');
-                tr.innerHTML = `
-                    <td></td>
-                    <td>${data.data.matric_number}</td>
-                    <td>${data.data.name}</td>
-                    <td>${data.data.program || ''}</td>
-                `;
-                tbody.prepend(tr);
+                tbody.prepend(barisPelajar(data.data));
                 updateTableIndices();
                 currentPage = 1;
                 renderTablePagination();
@@ -347,14 +349,7 @@
                 const tbody = document.querySelector('#registered-students-table tbody');
                 
                 data.registered.forEach(student => {
-                    const tr = document.createElement('tr');
-                    tr.innerHTML = `
-                        <td></td>
-                        <td>${student.matric_number}</td>
-                        <td>${student.name}</td>
-                        <td>${student.program || ''}</td>
-                    `;
-                    tbody.prepend(tr);
+                    tbody.prepend(barisPelajar(student));
                 });
                 updateTableIndices();
                 currentPage = 1;

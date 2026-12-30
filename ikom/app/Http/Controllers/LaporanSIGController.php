@@ -69,7 +69,7 @@ class LaporanSIGController extends Controller
             ? PendaftaranPelajar::where('fld_sig_id', $sigId)
                 ->where('fld_krs_id', $sesiAktif->fld_krs_id)->pluck('fld_pel_nomat')
             : collect();
-        $pelajars  = pelajar::with(['pengguna', 'penilaian'])
+        $pelajars  = pelajar::with(['pengguna', 'penilaian' => fn($q) => $q->where('fld_krs_id', $sesiAktif?->fld_krs_id)])
                            ->whereIn('fld_pel_nomat', $pelajarIds)
                            ->orderBy('fld_pel_nomat', 'asc')->get();
         $kriterias = kriteria::orderBy('fld_krit_id', 'asc')->get();

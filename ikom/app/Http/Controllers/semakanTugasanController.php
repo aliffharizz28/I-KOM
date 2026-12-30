@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use App\Models\tugasan;
 use App\Models\penghantaran;
 use App\Models\pelajar;
@@ -22,14 +24,14 @@ class semakanTugasanController extends Controller
         }
 
         // Get the requested assignment
-        $tugasan = tugasan::findOrFail($id);
+        $tugasan   = tugasan::findOrFail($id);
+        $sesiAktif = \App\Models\kursus::getActive();
 
-        // Verify the assignment belongs to their SIG
-        if ($tugasan->fld_sig_id != $penyelaras->fld_sig_id) {
+        // Verify the assignment belongs to their SIG and the active session
+        if (!$this->milikSig($tugasan, $penyelaras, $sesiAktif)) {
             return redirect()->route('tugasan')->with('error', 'Akses ditolak. Tugasan ini tidak tergolong dalam kumpulan SIG anda.');
         }
 
-        $sesiAktif = \App\Models\kursus::getActive();
         $pelajarIds = $sesiAktif 
             ? \App\Models\PendaftaranPelajar::where('fld_sig_id', $penyelaras->fld_sig_id)
                 ->where('fld_krs_id', $sesiAktif->fld_krs_id)
@@ -109,13 +111,20 @@ class semakanTugasanController extends Controller
             return redirect()->route('tugasan')->with('error', 'Akses ditolak.');
         }
 
-        // Verify the assignment belongs to their SIG
-        $tugasan = \App\Models\tugasan::findOrFail($id);
-        if ($tugasan->fld_sig_id != $penyelaras->fld_sig_id) {
+        // Verify the assignment belongs to their SIG and the active session
+        $tugasan   = tugasan::findOrFail($id);
+        $sesiAktif = \App\Models\kursus::getActive();
+        if (!$this->milikSig($tugasan, $penyelaras, $sesiAktif)) {
             return redirect()->route('tugasan')->with('error', 'Akses ditolak. Tugasan ini tidak tergolong dalam kumpulan SIG anda.');
         }
 
-        $sesiAktif = \App\Models\kursus::getActive();
+        $semak = Validator::make($request->all(), [
+            'marks'   => 'nullable|array',
+            'marks.*' => 'nullable|integer|between:0,10',
+        ]);
+        if ($semak->fails()) {
+            return back()->with('error', 'Markah mestilah nombor bulat antara 0 hingga 10. Tiada markah disimpan.');
+        }
 
         // Get valid student list for this SIG to prevent cross-SIG grading
         $validStudents = $sesiAktif
@@ -125,9 +134,13 @@ class semakanTugasanController extends Controller
                 ->map(fn($n) => trim($n))
             : collect();
 
-        $marks = $request->input('marks', []);
+        $marks = $request->input('marks') ?? [];
 
+        DB::beginTransaction();
         try {
+            // Kunci tugasan supaya simpanan serentak tidak menghasilkan rekod berganda
+            tugasan::whereKey($tugasan->getKey())->lockForUpdate()->first();
+
             foreach ($marks as $nomat => $mark) {
                 $nomat = trim($nomat); // Strip any whitespace from matric number
                 if ($mark !== null && $mark !== '') {
@@ -136,13 +149,9 @@ class semakanTugasanController extends Controller
                         continue;
                     }
 
-                    // Ensure mark is out of 10
-                    if ($mark > 10) $mark = 10;
-                    if ($mark < 0) $mark = 0;
-
                     // Find or create the submission record for this student for this assignment
                     $penghantaran = penghantaran::firstOrNew([
-                        'fld_tgs_id' => $id,
+                        'fld_tgs_id' => $tugasan->fld_tgs_id,
                         'fld_pel_nomat' => $nomat
                     ]);
                     
@@ -152,12 +161,27 @@ class semakanTugasanController extends Controller
                     
                     $penghantaran->fld_pgh_markah = $mark;
                     $penghantaran->save();
+                } elseif ($validStudents->contains($nomat)) {
+                    // Markah yang dikosongkan mesti benar-benar dibuang
+                    penghantaran::where('fld_tgs_id', $tugasan->fld_tgs_id)
+                        ->where('fld_pel_nomat', $nomat)
+                        ->whereNotNull('fld_pgh_markah')
+                        ->update(['fld_pgh_markah' => null]);
                 }
             }
+            DB::commit();
             return back()->with('success', 'Semua markah berjaya disimpan!');
         } catch (\Exception $e) {
+            DB::rollBack();
             \Illuminate\Support\Facades\Log::error('Ralat simpan markah: ' . $e->getMessage());
-            return back()->with('error', 'Gagal menyimpan markah. Sila pastikan pangkalan data membenarkan penyimpanan. Ralat: ' . $e->getMessage());
+            return back()->with('error', 'Gagal menyimpan markah. Sila cuba lagi.');
         }
+    }
+
+    private function milikSig(tugasan $tugasan, penyelarassig $penyelaras, $sesiAktif): bool
+    {
+        return $sesiAktif
+            && $tugasan->fld_sig_id == $penyelaras->fld_sig_id
+            && $tugasan->fld_krs_id == $sesiAktif->fld_krs_id;
     }
 }

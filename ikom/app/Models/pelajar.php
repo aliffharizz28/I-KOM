@@ -88,6 +88,6 @@ class pelajar extends Authenticatable
                                      })
                                      ->count();
 
-        return round(($attendedMeetings / $totalMeetings) * 100);
+        return min(100, round(($attendedMeetings / $totalMeetings) * 100));
     }
 }

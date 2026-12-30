@@ -42,15 +42,17 @@
 
     <!--list of active tasks -->
     @php
+        // Rekod tanpa nama fail wujud apabila penyelaras memberi markah sebelum pelajar menghantar
+        $rekodSaya = fn($tgs) => $tgs->penghantaran->where('fld_pgh_fail', '!=', '')->firstWhere('fld_pel_nomat', $pelajar->fld_pel_nomat);
+
         $tasksBelum = collect();
         $tasksTelah = collect();
         $tasksTamat = collect();
 
         foreach($tugasans as $tgs) {
-            $hasSubmitted = $tgs->penghantaran->where('fld_pel_nomat', $pelajar->fld_pel_nomat)->count() > 0;
-            if ($hasSubmitted) {
+            if ($rekodSaya($tgs)) {
                 $tasksTelah->push($tgs);
-            } else if ($tgs->fld_tgs_status == 'Aktif') {
+            } else if ($tgs->masihDibuka()) {
                 $tasksBelum->push($tgs);
             } else {
                 $tasksTamat->push($tgs);
@@ -81,15 +83,18 @@
                         <div class="tasks-grid">
                             @foreach($group['tasks'] as $tgs)
                                 @php
-                                    $hasSubmitted = $tgs->penghantaran->where('fld_pel_nomat', $pelajar->fld_pel_nomat)->count() > 0;
+                                    $rekod = $rekodSaya($tgs);
+                                    $dibuka = $tgs->masihDibuka();
+                                    // Fail yang telah disemak tidak boleh ditukar
+                                    $disemak = $rekod && $tgs->penghantaran->where('fld_pgh_fail', $rekod->fld_pgh_fail)->whereNotNull('fld_pgh_markah')->isNotEmpty();
                                 @endphp
                                 <div class="task-card" data-status="{{ $groupId }}">
                                     <div class="task-info">
                                         <h3>{{ $tgs->fld_tgs_nama }}</h3>
-                                        @if($hasSubmitted)
+                                        @if($rekod)
                                             <span class="status success">Telah Dihantar</span>
                                         @else
-                                            @if($tgs->fld_tgs_status == 'Aktif')
+                                            @if($dibuka)
                                                 <span class="status warning">Belum Dihantar</span>
                                             @else
                                                 <span class="status danger">Tamat Tempoh / Tidak Aktif</span>
@@ -112,13 +117,15 @@
                                         @endif
                                     </div>
                                     <div class="task-action">
-                                        @if($hasSubmitted)
+                                        @if($rekod)
                                             <div class="task-action-buttons">
-                                                <button class="btn-hantar" onclick="confirmResubmit({{ $tgs->fld_tgs_id }}, '{{ addslashes($tgs->fld_tgs_nama) }}')">Hantar Semula</button>
-                                                <a class="btn-semak" href="{{ route('file.penghantaran', $tgs->penghantaran->where('fld_pel_nomat', $pelajar->fld_pel_nomat)->first()->fld_pgh_fail ?? '') }}" target="_blank">Semak Fail Tugasan</a>
+                                                @if($dibuka && !$disemak)
+                                                    <button class="btn-hantar" onclick="confirmResubmit({{ $tgs->fld_tgs_id }}, '{{ addslashes($tgs->fld_tgs_nama) }}')">Hantar Semula</button>
+                                                @endif
+                                                <a class="btn-semak" href="{{ route('file.penghantaran', $rekod->fld_pgh_fail) }}" target="_blank">Semak Fail Tugasan</a>
                                             </div>
                                         @else
-                                            @if($tgs->fld_tgs_status == 'Aktif')
+                                            @if($dibuka)
                                                 <button class="btn-hantar" onclick="showHantarForm({{ $tgs->fld_tgs_id }}, '{{ addslashes($tgs->fld_tgs_nama) }}')">Hantar Tugasan</button>
                                             @endif
                                         @endif
@@ -178,9 +185,9 @@
                         <div class="members-checkbox-list" id="modalCheckboxList">
                             @foreach($rakanSigs as $rakan)
                                 <div class="member-checkbox-item" data-nomat="{{ $rakan->fld_pel_nomat }}">
-                                    <input type="checkbox" id="member_{{ $rakan->fld_pel_nomat }}" name="group_members[]" value="{{ $rakan->fld_pel_nomat }}" class="member-checkbox" data-name="{{ $rakan->pengguna->fld_user_nama }}">
+                                    <input type="checkbox" id="member_{{ $rakan->fld_pel_nomat }}" name="group_members[]" value="{{ $rakan->fld_pel_nomat }}" class="member-checkbox" data-name="{{ $rakan->pengguna?->fld_user_nama ?? '-' }}">
                                     <label for="member_{{ $rakan->fld_pel_nomat }}" class="member-label">
-                                        {{ $rakan->pengguna->fld_user_nama }} <br>
+                                        {{ $rakan->pengguna?->fld_user_nama ?? '-' }} <br>
                                         <small>{{ $rakan->fld_pel_nomat }}</small>
                                     </label>
                                 </div>
@@ -232,7 +239,7 @@
     const submittedMap = {};
     @foreach($tugasans as $tgs)
         submittedMap[{{ $tgs->fld_tgs_id }}] = [
-            @foreach($tgs->penghantaran as $pgh)
+            @foreach($tgs->penghantaran->where('fld_pgh_fail', '!=', '') as $pgh)
                 "{{ $pgh->fld_pel_nomat }}",
             @endforeach
         ];
@@ -386,10 +393,13 @@
             const chip = document.createElement('div');
             chip.className = 'member-chip';
             
-            chip.innerHTML = `
-                <span>${name}</span>
-                <i class="fas fa-times member-chip-close" onclick="removeMember('${nomat}')"></i>
-            `;
+            const label = document.createElement('span');
+            label.textContent = name;
+            const close = document.createElement('i');
+            close.className = 'fas fa-times member-chip-close';
+            close.onclick = () => removeMember(nomat);
+
+            chip.append(label, close);
             container.appendChild(chip);
         });
     }

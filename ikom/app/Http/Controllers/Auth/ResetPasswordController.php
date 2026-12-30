@@ -3,80 +3,58 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Carbon;
+use App\Models\pengguna;
 use Illuminate\Http\Request;
-use App\Models\User;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rules\Password;
 
 class ResetPasswordController extends Controller
 {
-    /**
-     * Show the reset password form.
-     *
-     * @param  string  $token
-     * @return \Illuminate\View\View
-     * @param \Illuminate\Http\Request $request
-     */
-    public function showResetForm(Request $request, $token )
+    /** Show the reset password form. */
+    public function showResetForm(Request $request, string $token)
     {
+        $emel = $request->query('email');
+
         return view('resetpassword', [
             'token' => $token,
-            'email' => $request->email,
-            ]);
+            'email' => is_string($emel) ? $emel : null,
+        ]);
     }
 
-    /**
-     * Handle the password reset process.
-     *
-     * @param  \Illuminate\Http\Request  $request
-     * @return \Illuminate\Http\RedirectResponse
-     */
+    /** Handle the password reset process. */
     public function updatePassword(Request $request)
     {
-        try{
         $request->validate([
-            'email' => 'required|email',
-            'password' => 'required|min:6|confirmed',
-            'token' => 'required'
+            'email'    => 'required|string|email|max:255',
+            'token'    => 'required|string|max:255',
+            'password' => ['required', 'string', 'max:72', 'confirmed', Password::min(8)->letters()->numbers()],
+        ], [
+            'password.min'       => 'Kata laluan mestilah sekurang-kurangnya 8 aksara.',
+            'password.max'       => 'Kata laluan tidak boleh melebihi 72 aksara.',
+            'password.confirmed' => 'Pengesahan kata laluan tidak sepadan.',
+            'password.letters'   => 'Kata laluan mesti mengandungi huruf.',
+            'password.numbers'   => 'Kata laluan mesti mengandungi nombor.',
         ]);
 
-        $reset = DB::table('password_resets')
-            ->where('email', $request->email)
-            ->first();
+        $reset = DB::table('password_resets')->where('email', $request->email)->first();
 
-        if (!$reset) {
-            return back()->with('error','Permintaan penetapan semula kata laluan tidak sah.');
+        // Satu mesej sahaja, supaya tidak mendedahkan e-mel mana yang ada permintaan
+        $sah = $reset
+            && Carbon::parse($reset->created_at)->addMinutes(60)->isFuture()
+            && Hash::check($request->token, $reset->token);
+
+        if (!$sah) {
+            return back()->with('error', 'Pautan tidak sah atau telah tamat tempoh. Sila mohon semula.');
         }
 
-        // Check token expiry (60 minutes)
-        if (Carbon::parse($reset->created_at)->addMinutes(60)->isPast()) {
+        DB::transaction(function () use ($request) {
+            pengguna::where('fld_user_email', $request->email)
+                ->update(['fld_user_pass' => Hash::make($request->password)]);
             DB::table('password_resets')->where('email', $request->email)->delete();
-            return back()->with('error', 'Token telah tamat tempoh. Sila mohon semula.');
-        }
+        });
 
-        if (!Hash::check($request->token, $reset->token)) {
-            return back()->with('error','Token tidak sah.');
-        }
-
-        DB::table('pengguna')
-            ->where('fld_user_email',$request->email)
-            ->update([
-                'fld_user_pass' => Hash::make($request->password)
-            ]);
-
-        DB::table('password_resets')
-            ->where('email',$request->email)
-            ->delete();
-
-        return redirect('/login')->with('success','Kata laluan berjaya dikemaskini. Sila log masuk.');
-        }
-        catch (\Exception $e) //kalau error, log error message untuk debugging
-        {
-        Log::error('Terdapat kesalahan semasa mengemaskini kata laluan: '.$e->getMessage());
-        return back()->with('error','Terdapat kesalahan semasa mengemaskini kata laluan. Sila cuba lagi.');
-        }
-        
+        return redirect('/login')->with('success', 'Kata laluan berjaya dikemaskini. Sila log masuk.');
     }
 }

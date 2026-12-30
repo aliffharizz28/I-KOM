@@ -23,6 +23,9 @@ class pengguna extends Authenticatable
         'fld_user_role',
     ];
 
+    // Hash kata laluan tidak boleh terkeluar dalam JSON atau log
+    protected $hidden = ['fld_user_pass'];
+
     // --- HUBUNGAN ---
     public function pelajar() {
         return $this->hasOne(pelajar::class, 'fld_user_id', 'fld_user_id');

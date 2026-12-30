@@ -36,8 +36,8 @@
     <div id="successAlert" class="success-alert">
         <i class="fas fa-check-circle"></i> <span id="successMsg"></span>
     </div>
-    <div id="errorAlert" class="error-alert">
-        <i class="fas fa-exclamation-circle"></i> <span id="errorMsg"></span>
+    <div id="errorAlert" class="error-alert" @if(session('error')) style="display:block" @endif>
+        <i class="fas fa-exclamation-circle"></i> <span id="errorMsg">{{ session('error') }}</span>
     </div>
 
     <!-- Controls Row -->

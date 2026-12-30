@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use App\Models\kursus;
 use App\Models\penyelaraskursus;
 
@@ -32,7 +33,7 @@ class SesiKursusController extends Controller
         $request->validate([
             'nama_kursus' => 'required|in:Inovasi Digital,Komuniti Digital',
             'semester'    => 'required|in:Semester 1,Semester 2',
-            'tahun'       => 'required',
+            'tahun'       => ['required', 'regex:/^20\d{2}\/20\d{2}$/'],
         ]);
 
         $exists = kursus::where('fld_krs_nama', $request->nama_kursus)
@@ -64,19 +65,26 @@ class SesiKursusController extends Controller
     {
         $sesi = kursus::findOrFail($id);
 
-        // Deactivate every other session
-        kursus::where('fld_krs_aktif', true)->update(['fld_krs_aktif' => false]);
+        // Semua sekali atau tiada langsung, supaya sistem tidak tertinggal tanpa sesi aktif
+        DB::transaction(function () use ($sesi) {
+            // Status terbitan disimpan pada SIG: sesi baharu mesti bermula sebagai draf
+            if (kursus::getActive()?->fld_krs_id != $sesi->fld_krs_id) {
+                DB::table('sig')->update(['fld_publish_status' => 0]);
+            }
 
-        // Activate the chosen session
-        $sesi->fld_krs_aktif = true;
-        $sesi->save();
+            // Deactivate every other session
+            kursus::where('fld_krs_aktif', true)->update(['fld_krs_aktif' => false]);
 
-        // Link the currently logged-in Penyelaras Kursus to this session
-        $user = Auth::user();
-        penyelaraskursus::updateOrCreate(
-            ['fld_user_id' => $user->fld_user_id],
-            ['fld_krs_id'  => $sesi->fld_krs_id]
-        );
+            // Activate the chosen session
+            kursus::where('fld_krs_id', $sesi->fld_krs_id)->update(['fld_krs_aktif' => true]);
+
+            // Link the currently logged-in Penyelaras Kursus to this session
+            $pk = penyelaraskursus::firstOrNew(['fld_user_id' => Auth::id()]);
+            // fld_pk_id bukan auto-increment dalam pangkalan data
+            $pk->fld_pk_id ??= penyelaraskursus::lockForUpdate()->max('fld_pk_id') + 1;
+            $pk->fld_krs_id = $sesi->fld_krs_id;
+            $pk->save();
+        });
 
         return redirect()->route('sesiKursus.index')
             ->with('success', "Sesi \"{$sesi->fld_krs_nama} – {$sesi->fld_krs_semester} {$sesi->fld_krs_tahun}\" kini aktif.");

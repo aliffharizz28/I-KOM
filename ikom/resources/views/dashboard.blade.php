@@ -309,16 +309,22 @@
 @if (Auth::user()->fld_user_role == 3)
 @php
     $pelajar = Auth::user()->pelajar;
-    $sigId = $pelajar ? $pelajar->fld_sig_id : null;
     $nomat = $pelajar ? $pelajar->fld_pel_nomat : null;
     $attendance = $pelajar ? $pelajar->peratusan_kehadiran : 0;
     
-    // Dapatkan senarai tugasan untuk SIG pelajar yang BELUM dihantar
-    $tugasans = \App\Models\tugasan::where('fld_sig_id', $sigId)
+    // Tugasan yang disiarkan dan BELUM dihantar, bagi SIG pelajar dalam sesi aktif
+    $sesiAktif = \App\Models\kursus::getActive();
+    $daftar = $nomat && $sesiAktif
+        ? \App\Models\PendaftaranPelajar::where('fld_pel_nomat', $nomat)->where('fld_krs_id', $sesiAktif->fld_krs_id)->first()
+        : null;
+    $tugasans = \App\Models\tugasan::where('fld_sig_id', $daftar?->fld_sig_id)
+                ->where('fld_krs_id', $daftar?->fld_krs_id)
+                ->where('is_published', 1)
                 ->whereNotIn('fld_tgs_id', function($query) use ($nomat) {
                     $query->select('fld_tgs_id')
                           ->from('penghantaran')
-                          ->where('fld_pel_nomat', $nomat);
+                          ->where('fld_pel_nomat', $nomat)
+                          ->where('fld_pgh_fail', '!=', '');
                 })
                 ->orderBy('fld_tgs_tarikh', 'asc')
                 ->get();

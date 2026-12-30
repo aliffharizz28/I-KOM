@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Reset Kata Laluan | I-KOM</title>
     <link rel="icon" type="image/png" href="{{ asset('pic/logoikomputih.png') }}">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ asset('css/stylefogotresetpassword.css') }}?v={{ time() }}">
 </head>
@@ -43,7 +43,7 @@
                 <label for="password">Kata Laluan Baharu</label>
                 <div class="input-wrapper">
                     <i class="fas fa-lock input-icon"></i>
-                    <input type="password" name="password" id="password" required placeholder="Masukkan kata laluan baharu">
+                    <input type="password" name="password" id="password" required minlength="8" autocomplete="new-password" placeholder="Minimum 8 aksara, huruf dan nombor">
                 </div>
             </div>
 

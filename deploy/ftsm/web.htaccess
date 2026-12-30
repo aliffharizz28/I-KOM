@@ -3,7 +3,19 @@ Options -Indexes
     Options -MultiViews
 </IfModule>
 
+# Fail statik juga tidak melalui Laravel, jadi pengepala keselamatan ditetapkan di sini
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always unset X-Powered-By
+    Header unset X-Powered-By
+</IfModule>
+
 RewriteEngine On
+
+# Kata laluan tidak boleh dihantar melalui http biasa
+RewriteCond %{HTTPS} !=on
+RewriteCond %{HTTP_HOST} ^fyp\.ftsm\.ukm\.my(:80)?$ [NC]
+RewriteRule ^ https://fyp.ftsm.ukm.my%{REQUEST_URI} [R=301,L,NE]
 
 # Jangan sesekali hidangkan kod aplikasi atau fail tersembunyi (.env)
 RewriteRule ^ikom_app(/|$) - [F,L,NC]

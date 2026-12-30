@@ -80,8 +80,10 @@
                         <div class="desc-marking-text">
                             {{ $desc->fld_desc_text }}
                         </div>
+                        {{-- Bintang hanya untuk markah penuh 5; selain itu markah ditaip --}}
                         <div class="desc-marking-stars">
-                            <input type="hidden"
+                            <input type="{{ $desc->fld_desc_markah == 5 ? 'hidden' : 'number' }}" min="0" max="{{ $desc->fld_desc_markah }}" step="1"
+                                   oninput="hadMarkah(this)"
                                    class="desc-mark-input"
                                    data-krit-id="{{ $kriteria->fld_krit_id }}"
                                    data-sub-id="{{ $sub->fld_sub_id }}"
@@ -90,6 +92,7 @@
                                    data-sub-weight="{{ $sub->fld_sub_markah }}"
                                    data-krit-weight="{{ $kriteria->fld_krit_markah }}"
                                    value="{{ isset($existingMarks[$desc->fld_desc_id]) ? intval($existingMarks[$desc->fld_desc_id]) : 0 }}">
+                            @if($desc->fld_desc_markah == 5)
                             <div class="star-group" data-desc-id="{{ $desc->fld_desc_id }}">
                                 @for($i = 1; $i <= 5; $i++)
                                 <span class="star" data-value="{{ $i }}" onclick="rateStar(this, {{ $i }})" onmouseenter="hoverStar(this, {{ $i }})" onmouseleave="unhoverStar(this)">
@@ -98,6 +101,9 @@
                                 @endfor
                             </div>
                             <span class="star-score-text" id="star-text-{{ $desc->fld_desc_id }}">{{ isset($existingMarks[$desc->fld_desc_id]) ? intval($existingMarks[$desc->fld_desc_id]) : 0 }} / 5</span>
+                            @else
+                            <span class="star-score-text">/ {{ $desc->fld_desc_markah }}</span>
+                            @endif
                         </div>
                     </div>
                     @endforeach
@@ -192,6 +198,15 @@
         const textEl = document.getElementById('star-text-' + descId);
         if (textEl) textEl.textContent = value + ' / 5';
 
+        recalculateAll();
+    }
+
+    // Markah yang ditaip tidak boleh melebihi markah penuh penerangan
+    function hadMarkah(input) {
+        const penuh = parseFloat(input.dataset.max);
+        const nilai = parseFloat(input.value);
+        if (nilai > penuh) input.value = penuh;
+        if (nilai < 0) input.value = 0;
         recalculateAll();
     }
 
@@ -424,7 +439,8 @@
     function showToast(type, message) {
         const toast = document.getElementById('saveToast');
         toast.className = 'save-toast ' + (type === 'success' ? 'toast-success' : 'toast-error');
-        toast.innerHTML = '<i class="fas ' + (type === 'success' ? 'fa-check-circle' : 'fa-exclamation-circle') + '"></i> ' + message;
+        toast.innerHTML = '<i class="fas ' + (type === 'success' ? 'fa-check-circle' : 'fa-exclamation-circle') + '"></i> ';
+        toast.append(message);
         toast.style.display = 'flex';
 
         setTimeout(() => {

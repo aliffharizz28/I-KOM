@@ -19,10 +19,10 @@ class CheckRole
             return redirect('/login');
         }
 
-        $userRole = auth()->user()->fld_user_role;
+        $userRole = (string) auth()->user()->fld_user_role;
 
         // Semak sama ada role pengguna ada dalam senarai role yang dibenarkan
-        if (!in_array($userRole, $roles)) {
+        if (!in_array($userRole, $roles, true)) {
             return abort(403, 'Anda tidak mempunyai kebenaran untuk mengakses halaman ini.');
         }
 

@@ -4,11 +4,13 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use App\Models\perjumpaan;
 use App\Models\kehadiran;
 use App\Models\pelajar;
 use App\Models\kursus;
 use App\Models\PendaftaranPelajar;
+use App\Support\Excel;
 
 class KehadiranController extends Controller
 {
@@ -132,16 +134,26 @@ class KehadiranController extends Controller
             ->pluck('fld_pel_nomat')
             ->map(fn($n) => strtoupper(trim($n)));
 
-        foreach ($kehadirans as $nomat => $status) {
-            if (!$pelajarSah->contains(strtoupper(trim($nomat)))) continue;
+        // Kunci perjumpaan: tiada rekod berganda, dan tiada perubahan sebaik sahaja penyelaras mengesahkannya
+        $disimpan = DB::transaction(function () use ($kehadirans, $pelajarSah, $perjumpaan) {
+            $semasa = perjumpaan::whereKey($perjumpaan->getKey())->lockForUpdate()->first();
+            if (!$semasa || $semasa->fld_meet_verify == 1) return false;
 
-            kehadiran::updateOrCreate(
-                ['fld_meet_id' => $id, 'fld_pel_nomat' => $nomat],
-                ['fld_hdr_status' => $status]
-            );
-        }
+            foreach ($kehadirans as $nomat => $status) {
+                if (!$pelajarSah->contains(strtoupper(trim($nomat)))) continue;
 
-        return redirect()->route('kehadiran')->with('success', 'Kehadiran berjaya disimpan.');
+                kehadiran::updateOrCreate(
+                    ['fld_meet_id' => $perjumpaan->getKey(), 'fld_pel_nomat' => $nomat],
+                    ['fld_hdr_status' => $status]
+                );
+            }
+
+            return true;
+        });
+
+        return $disimpan
+            ? redirect()->route('kehadiran')->with('success', 'Kehadiran berjaya disimpan.')
+            : redirect()->route('kehadiran')->with('error', 'Perjumpaan telah disahkan dan kehadiran tidak boleh diubah.');
     }
 
     public function sahkanKehadiran($id)
@@ -173,7 +185,7 @@ class KehadiranController extends Controller
         if (!$sigId) return redirect()->back()->with('error', 'Kumpulan SIG tidak ditemui.');
         $sesiAktif = kursus::getActive();
         $sigName   = $user->penyelarassig->sig->fld_sig_nama ?? 'SIG';
-        $fileName  = 'Laporan_Kehadiran_' . str_replace(' ', '_', $sigName) . '_' . date('Ymd_His') . '.xls';
+
         $perjumpaans = perjumpaan::where('fld_sig_id', $sigId)
             ->when($sesiAktif, fn($q) => $q->where('fld_krs_id', $sesiAktif->fld_krs_id))
             ->orderBy('fld_meet_tarikh', 'asc')->get();
@@ -185,13 +197,6 @@ class KehadiranController extends Controller
         $pelajars = pelajar::with(['pengguna', 'kehadiran'])
             ->whereIn('fld_pel_nomat', $pelajarNomats)->get();
 
-        $headers = [
-            "Content-type"        => "application/vnd.ms-excel",
-            "Content-Disposition" => "attachment; filename=$fileName",
-            "Pragma"              => "no-cache",
-            "Cache-Control"       => "must-revalidate, post-check=0, pre-check=0",
-            "Expires"             => "0"
-        ];
 
         $callback = function() use($pelajars, $perjumpaans, $sigName, $sesiAktif) {
             $totalCols = 3 + count($perjumpaans);
@@ -269,7 +274,7 @@ class KehadiranController extends Controller
             echo '<tr><td colspan="' . $totalCols . '" class="title-header" style="border:none;">LAPORAN KEHADIRAN PELAJAR</td></tr>';
             echo '<tr><td colspan="' . $totalCols . '" class="subtitle-header" style="border:none;">KUMPULAN SIG: ' . htmlspecialchars(strtoupper($sigName)) . '</td></tr>';
             if ($sesiAktif) {
-                echo '<tr><td colspan="' . $totalCols . '" class="subtitle-header" style="border:none;">SESI: ' . htmlspecialchars($sesiAktif->fld_krs_sesi) . ' (' . htmlspecialchars($sesiAktif->fld_krs_semester) . ')</td></tr>';
+                echo '<tr><td colspan="' . $totalCols . '" class="subtitle-header" style="border:none;">SESI: ' . htmlspecialchars($sesiAktif->fld_krs_nama . ' ' . $sesiAktif->fld_krs_tahun) . ' (' . htmlspecialchars($sesiAktif->fld_krs_semester) . ')</td></tr>';
             }
             echo '<tr><td colspan="' . $totalCols . '" class="subtitle-header" style="border:none; font-style:italic;">Tarikh Dijana: ' . date('d/m/Y H:i:s') . '</td></tr>';
             echo '<tr><td colspan="' . $totalCols . '" style="border:none; height:15px;"></td></tr>';
@@ -281,7 +286,7 @@ class KehadiranController extends Controller
             echo '<th style="background-color: #0284c7; color: #ffffff;">Nama Pelajar</th>';
             foreach ($perjumpaans as $p) {
                 $meetDate = \Carbon\Carbon::parse($p->fld_meet_tarikh)->format('d/m/Y');
-                echo '<th style="background-color: #0284c7; color: #ffffff;">' . htmlspecialchars($p->fld_meet_topik) . ' (' . $meetDate . ')</th>';
+                echo '<th style="background-color: #0284c7; color: #ffffff;">' . Excel::sel($p->fld_meet_topik) . ' (' . $meetDate . ')</th>';
             }
             echo '<th style="background-color: #0369a1; color: #ffffff;">Peratusan Keseluruhan (%)</th>';
             echo '</tr>';
@@ -295,8 +300,8 @@ class KehadiranController extends Controller
                 $isZebra = !$isZebra;
                 
                 echo '<tr' . $zebraStyle . '>';
-                echo '<td class="text-center" style="vnd.ms-excel.numberformat:@">' . htmlspecialchars($pelajar->fld_pel_nomat) . '</td>';
-                echo '<td class="text-left">' . htmlspecialchars($pelajar->pengguna->fld_user_nama ?? '-') . '</td>';
+                echo '<td class="text-center" style="vnd.ms-excel.numberformat:@">' . Excel::sel($pelajar->fld_pel_nomat) . '</td>';
+                echo '<td class="text-left">' . Excel::sel($pelajar->pengguna->fld_user_nama ?? '-') . '</td>';
                 
                 $studentAttendances = $pelajar->kehadiran->keyBy('fld_meet_id');
                 foreach ($perjumpaans as $p) {
@@ -322,7 +327,7 @@ class KehadiranController extends Controller
             echo '</html>';
         };
 
-        return response()->stream($callback, 200, $headers);
+        return response()->stream($callback, 200, Excel::pengepala('Laporan_Kehadiran', $sigName));
     }
 
     public function destroyPerjumpaan($id)

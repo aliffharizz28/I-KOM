@@ -11,7 +11,7 @@
     <p>You have requested to reset your password. Click the link below to reset your password:</p>
 
     <p>
-        <a href="{{ url('/reset-password/'.$token.'?email='.$email) }}">
+        <a href="{{ route('password.reset', ['token' => $token, 'email' => $email]) }}">
         Reset Password
         </a>
     </p>

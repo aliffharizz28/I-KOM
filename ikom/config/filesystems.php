@@ -33,7 +33,7 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            'serve' => false, // Fail dibuka melalui FailPenghantaranController yang menyemak pemiliknya
             'throw' => false,
             'report' => false,
         ],

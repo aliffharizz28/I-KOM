@@ -13,6 +13,9 @@ use App\Models\kursus;
 use App\Models\PendaftaranPelajar;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
+use App\Support\Excel;
 
 class penilaianController extends Controller
 {
@@ -29,6 +32,7 @@ class penilaianController extends Controller
                 'sigLogo'      => null,
                 'sigId'        => null,
                 'sesiAktif'    => $sesiAktif,
+                'publishStatus' => 0,
             ]);
         }
 
@@ -168,7 +172,7 @@ class penilaianController extends Controller
                     continue;
                 }
 
-                $matchedTgs = $tugasans->firstWhere('fld_tgs_nama', $sub->fld_sub_nama);
+                $matchedTgs = \App\Models\tugasan::untukSubkriteria($tugasans, $sub);
                 if ($matchedTgs) {
                     $pgh = $penghantarans->get($matchedTgs->fld_tgs_id);
                     $score = $pgh ? floatval($pgh->fld_pgh_markah) : 0;
@@ -213,10 +217,26 @@ class penilaianController extends Controller
             return response()->json(['success' => false, 'message' => 'Pelajar tidak didaftarkan dalam sesi aktif SIG ini.'], 404);
         }
 
-        $pelajar = pelajar::where('fld_pel_nomat', $nomat)->first();
+        $semak = Validator::make($request->all(), [
+            'marks'           => 'nullable|array|max:1000',
+            'marks.*'         => 'array',
+            'marks.*.krit_id' => 'required|integer',
+            'marks.*.desc_id' => 'required|integer',
+            'marks.*.markah'  => 'required|numeric|min:0',
+            'komen'           => 'nullable|string|max:5000',
+        ], [
+            'komen.max' => 'Komen tidak boleh melebihi 5000 aksara.',
+            'marks*'    => 'Markah yang dihantar tidak sah.',
+        ]);
+        if ($semak->fails()) {
+            return response()->json(['success' => false, 'message' => $semak->errors()->first()], 422);
+        }
 
-        $marks = $request->input('marks', []);
-        $komen = $request->input('komen', '');
+        $pelajar = pelajar::where('fld_pel_nomat', $nomat)->first();
+        $nomat   = $pelajar->fld_pel_nomat;
+
+        $marks = $request->input('marks') ?? [];
+        $komen = $request->input('komen') ?? '';
 
         // Load all kriterias with SIG-specific subkriteria and descriptions for percentage calculation
         $kriterias = kriteria::with(['sigSubkriteria' => function($q) use ($sigId) {
@@ -241,16 +261,30 @@ class penilaianController extends Controller
             ->get();
         $penghantarans = \App\Models\penghantaran::where('fld_pel_nomat', $nomat)->get()->keyBy('fld_tgs_id');
 
+        // Markah penuh bagi setiap penerangan dalam rubrik SIG ini
+        $markahPenuh = [];
+        foreach ($kriterias as $k) {
+            foreach ($k->subkriteria as $sub) {
+                foreach ($sub->descriptions as $desc) {
+                    $markahPenuh[$k->fld_krit_id][$desc->fld_desc_id] = (float) $desc->fld_desc_markah;
+                }
+            }
+        }
+
         DB::beginTransaction();
         try {
-            // Group marks by krit_id
+            // Kunci pendaftaran pelajar supaya dua simpanan serentak tidak menghasilkan rekod berganda
+            PendaftaranPelajar::where('fld_pel_nomat', $nomat)
+                ->where('fld_krs_id', $sesiAktif->fld_krs_id)
+                ->lockForUpdate()
+                ->first();
+
+            // Group marks by krit_id; hanya penerangan dalam rubrik SIG ini, dan tidak melebihi markah penuh
             $marksByKriteria = [];
             foreach ($marks as $mark) {
-                $kritId = $mark['krit_id'];
-                if (!isset($marksByKriteria[$kritId])) {
-                    $marksByKriteria[$kritId] = [];
-                }
-                $marksByKriteria[$kritId][$mark['desc_id']] = floatval($mark['markah']);
+                $penuh = $markahPenuh[$mark['krit_id']][$mark['desc_id']] ?? null;
+                if ($penuh === null) continue;
+                $marksByKriteria[$mark['krit_id']][$mark['desc_id']] = min((float) $mark['markah'], $penuh);
             }
 
             // Remove old marks for this student to maintain the 7-row flat structure
@@ -270,7 +304,7 @@ class penilaianController extends Controller
                     $subWeight = $sub->fld_sub_markah; 
                     
                     $attendancePercentage = $pelajar->peratusan_kehadiran;
-                    $matchedTgs = $tugasans->firstWhere('fld_tgs_nama', $sub->fld_sub_nama);
+                    $matchedTgs = \App\Models\tugasan::untukSubkriteria($tugasans, $sub);
 
                     if (strtolower(trim($sub->fld_sub_nama)) === 'kehadiran') {
                         // Attendance is out of 100%
@@ -319,6 +353,8 @@ class penilaianController extends Controller
                 ]);
             }
 
+            // Bundarkan dahulu supaya gred sentiasa sepadan dengan markah yang dipaparkan
+            $overallScore = round($overallScore, 2);
             $grade = $this->calculateGrade($overallScore);
 
             keputusan::updateOrCreate(
@@ -346,9 +382,10 @@ class penilaianController extends Controller
             ]);
         } catch (\Exception $e) {
             DB::rollBack();
+            Log::error('Ralat simpan penilaian: ' . $e->getMessage());
             return response()->json([
                 'success' => false,
-                'message' => 'Ralat berlaku: ' . $e->getMessage(),
+                'message' => 'Markah gagal disimpan. Sila cuba lagi.',
             ], 500);
         }
     }
@@ -372,6 +409,8 @@ class penilaianController extends Controller
 
     public function updatePublishStatus(Request $request)
     {
+        $request->validate(['status' => 'required|in:0,1,2']);
+
         $user = Auth::user();
         $penyelaras = penyelarassig::where('fld_user_id', $user->fld_user_id)->first();
         if (!$penyelaras || !$penyelaras->sig) {
@@ -399,7 +438,7 @@ class penilaianController extends Controller
 
         $sigId    = $penyelaras->fld_sig_id;
         $sigNama  = $penyelaras->sig->fld_sig_nama;
-        $fileName = 'Laporan_Penilaian_' . str_replace(' ', '_', $sigNama) . '_' . date('Ymd_His') . '.xls';
+
         $sesiAktif = kursus::getActive();
 
         // Only export students enrolled in the active session
@@ -409,7 +448,7 @@ class penilaianController extends Controller
                 ->pluck('fld_pel_nomat')
             : collect();
 
-        $pelajars = pelajar::with(['pengguna', 'penilaian'])
+        $pelajars = pelajar::with(['pengguna', 'penilaian' => fn($q) => $q->where('fld_krs_id', $sesiAktif?->fld_krs_id)])
                            ->whereIn('fld_pel_nomat', $pelajarIds)
                            ->orderBy('fld_pel_nomat', 'asc')
                            ->get();
@@ -421,13 +460,6 @@ class penilaianController extends Controller
 
         $kriterias = kriteria::orderBy('fld_krit_id', 'asc')->get();
 
-        $headers = [
-            "Content-type"        => "application/vnd.ms-excel",
-            "Content-Disposition" => "attachment; filename=$fileName",
-            "Pragma"              => "no-cache",
-            "Cache-Control"       => "must-revalidate, post-check=0, pre-check=0",
-            "Expires"             => "0"
-        ];
 
         $callback = function() use($pelajars, $kriterias, $keputusans, $sigNama, $sesiAktif) {
             $totalCols = 6 + count($kriterias);
@@ -493,7 +525,7 @@ class penilaianController extends Controller
             echo '<tr><td colspan="' . $totalCols . '" class="title-header" style="border:none;">LAPORAN PENILAIAN MARKAH</td></tr>';
             echo '<tr><td colspan="' . $totalCols . '" class="subtitle-header" style="border:none;">KUMPULAN SIG: ' . htmlspecialchars(strtoupper($sigNama)) . '</td></tr>';
             if ($sesiAktif) {
-                echo '<tr><td colspan="' . $totalCols . '" class="subtitle-header" style="border:none;">SESI: ' . htmlspecialchars($sesiAktif->fld_krs_sesi) . ' (' . htmlspecialchars($sesiAktif->fld_krs_semester) . ')</td></tr>';
+                echo '<tr><td colspan="' . $totalCols . '" class="subtitle-header" style="border:none;">SESI: ' . htmlspecialchars($sesiAktif->fld_krs_nama . ' ' . $sesiAktif->fld_krs_tahun) . ' (' . htmlspecialchars($sesiAktif->fld_krs_semester) . ')</td></tr>';
             }
             echo '<tr><td colspan="' . $totalCols . '" class="subtitle-header" style="border:none; font-style:italic;">Tarikh Dijana: ' . date('d/m/Y H:i:s') . '</td></tr>';
             echo '<tr><td colspan="' . $totalCols . '" style="border:none; height:15px;"></td></tr>';
@@ -521,10 +553,10 @@ class penilaianController extends Controller
                 $isZebra = !$isZebra;
                 
                 echo '<tr' . $zebraStyle . '>';
-                echo '<td class="text-center" style="vnd.ms-excel.numberformat:@">' . htmlspecialchars($pelajar->fld_pel_nomat) . '</td>';
-                echo '<td class="text-left">' . htmlspecialchars($pelajar->pengguna->fld_user_nama ?? '-') . '</td>';
-                echo '<td class="text-center">' . htmlspecialchars($pelajar->fld_pel_tahun) . '</td>';
-                echo '<td class="text-left">' . htmlspecialchars($pelajar->fld_pel_jurusan) . '</td>';
+                echo '<td class="text-center" style="vnd.ms-excel.numberformat:@">' . Excel::sel($pelajar->fld_pel_nomat) . '</td>';
+                echo '<td class="text-left">' . Excel::sel($pelajar->pengguna->fld_user_nama ?? '-') . '</td>';
+                echo '<td class="text-center">' . Excel::sel($pelajar->fld_pel_tahun) . '</td>';
+                echo '<td class="text-left">' . Excel::sel($pelajar->fld_pel_jurusan) . '</td>';
                 
                 $studentMarks = $pelajar->penilaian->keyBy('fld_krit_id');
                 foreach ($kriterias as $k) {
@@ -547,7 +579,7 @@ class penilaianController extends Controller
             echo '</html>';
         };
 
-        return response()->stream($callback, 200, $headers);
+        return response()->stream($callback, 200, Excel::pengepala('Laporan_Penilaian', $sigNama));
     }
 }
 

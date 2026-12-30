@@ -10,7 +10,7 @@ use App\Http\Controllers\FailPenghantaranController;
 use App\Http\Controllers\KehadiranController;
 use App\Http\Controllers\LaporanSIGController;
 use App\Http\Controllers\LoginController;
-use App\Http\Controllers\PelajarController;
+
 use App\Http\Controllers\penilaianController;
 use App\Http\Controllers\SemakanMarkahController;
 use App\Http\Controllers\semakanTugasanController;
@@ -20,7 +20,7 @@ use App\Http\Controllers\subkriteriaController;
 use App\Http\Controllers\SesiKursusController;
 use App\Http\Controllers\tugasanController;
 use App\Http\Controllers\tugasanPelajarController;
-use App\Models\tugasan;
+
 
 // Login & Auth
 Route::get('/', function () {
@@ -31,7 +31,7 @@ Route::get('/login', function () {
     return view('login');
 })->name('login');
 
-Route::post('/login', [LoginController::class, 'authenticate'])->middleware('throttle:5,1');
+Route::post('/login', [LoginController::class, 'authenticate'])->middleware('throttle:login');
 
 Route::post('/logout', function () {
     Auth::logout();
@@ -42,9 +42,9 @@ Route::post('/logout', function () {
 
 // Reset Password
 Route::get('/forgot-password', [ForgotPasswordController::class, 'showLinkRequestForm'])->name('password.request');
-Route::post('/forgot-password', [ForgotPasswordController::class, 'sendResetLinkEmail'])->middleware('throttle:3,5')->name('password.email');
+Route::post('/forgot-password', [ForgotPasswordController::class, 'sendResetLinkEmail'])->middleware('throttle:kata-laluan')->name('password.email');
 Route::get('/reset-password/{token}', [ResetPasswordController::class, 'showResetForm'])->name('password.reset');
-Route::post('/reset-password', [ResetPasswordController::class, 'updatePassword'])->name('password.update');
+Route::post('/reset-password', [ResetPasswordController::class, 'updatePassword'])->middleware('throttle:kata-laluan')->name('password.update');
 
 // Dashboard Utama
 Route::get('/dashboard', [DashboardController::class, 'index'])
@@ -78,15 +78,10 @@ Route::middleware(['auth', 'role:1'])->group(function () {
 Route::middleware(['auth', 'role:2'])->group(function () {
     // Pendaftaran Pelajar
     Route::get('/registration', [StudentRegistrationController::class, 'index'])->name('registration');
-    Route::post('/registration/fetch-student', [StudentRegistrationController::class, 'fetchStudent'])->name('registration.fetch');
+    Route::post('/registration/fetch-student', [StudentRegistrationController::class, 'fetchStudent'])->middleware('throttle:60,1')->name('registration.fetch');
     Route::post('/registration/individual', [StudentRegistrationController::class, 'registerIndividual'])->name('registration.individual');
     Route::post('/registration/bulk', [StudentRegistrationController::class, 'registerBulk'])->name('registration.bulk');
-    
-    // Legacy Routes
-    Route::get('/studentRegister', [PelajarController::class, 'index'])->name('studentRegister');
-    Route::get('/register', [PelajarController::class, 'index'])->name('register');
-    Route::post('/register', [PelajarController::class, 'store'])->name('student.register');
-    Route::get('/api/pelajar/{nombor_matrik}', [PelajarController::class, 'cari']);
+
 
     // Rubrik & Subkriteria
     Route::get('/subkriteria', [subkriteriaController::class, 'index'])->name('subkriteria');
@@ -115,7 +110,7 @@ Route::middleware(['auth', 'role:2'])->group(function () {
 // Pelajar (Role 3) 
 Route::middleware(['auth', 'role:3'])->group(function () {
     Route::get('/tugasanPelajar', [tugasanPelajarController::class, 'index'])->name('tugasanPelajar');
-    Route::post('/tugasanPelajar', [tugasanPelajarController::class, 'store'])->name('tugasanPelajar.store');
+    Route::post('/tugasanPelajar', [tugasanPelajarController::class, 'store'])->middleware('throttle:10,1')->name('tugasanPelajar.store');
     Route::delete('/tugasanPelajar/{id}', [tugasanPelajarController::class, 'destroySubmission'])->name('tugasanPelajar.delete');
     Route::get('/semakanmarkah', [SemakanMarkahController::class, 'index'])->name('semakanmarkah');
 });
@@ -150,16 +145,9 @@ Route::middleware(['auth'])->group(function () {
 
 // Authenticated File Downloads (files stored in storage/app/private/ via local disk)
 Route::middleware(['auth'])->group(function () {
-    Route::get('/file/tugasan/{filename}', function ($filename) {
-        // Hanya fail yang direkodkan sebagai lampiran tugasan, supaya fail lain dalam projek tidak boleh dibuka
-        $lampiran = tugasan::where('fld_tgs_file', $filename)->value('fld_tgs_file');
-        abort_unless($lampiran, 404);
-
-        $path = storage_path('app/private/lampiran_tugasan/' . $lampiran);
-        abort_unless(is_file($path), 404);
-
-        return response()->file($path);
-    })->name('file.tugasan')->where('filename', '[^/]+');
+    // Hanya penyelaras SIG berkenaan, atau pelajar SIG itu bagi tugasan yang telah disiarkan
+    Route::get('/file/tugasan/{filename}', [FailPenghantaranController::class, 'lampiran'])
+        ->name('file.tugasan')->where('filename', '[^/]+');
 
     // Hanya pemilik penghantaran atau penyelaras SIG berkenaan
     Route::get('/file/penghantaran/{filename}', [FailPenghantaranController::class, 'show'])

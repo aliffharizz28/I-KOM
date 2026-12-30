@@ -27,9 +27,11 @@ class SemakanMarkahController extends Controller
 
         $nomat = $pelajar->fld_pel_nomat;
 
-        $keputusan = keputusan::where('fld_pel_nomat', $nomat)->first();
-        
+        // Hanya markah sesi aktif; status terbitan SIG semasa tidak terpakai untuk sesi lain
         $sesiAktif = \App\Models\kursus::getActive();
+        $keputusan = keputusan::where('fld_pel_nomat', $nomat)
+            ->where('fld_krs_id', $sesiAktif?->fld_krs_id)
+            ->first();
         $pendaftaran = $sesiAktif 
             ? \App\Models\PendaftaranPelajar::where('fld_pel_nomat', $nomat)->where('fld_krs_id', $sesiAktif->fld_krs_id)->first() 
             : null;
@@ -39,6 +41,7 @@ class SemakanMarkahController extends Controller
         // Dapatkan data markah terperinci mengikut kriteria
         $penilaians = penilaian::with(['kriteria'])
                                 ->where('fld_pel_nomat', $nomat)
+                                ->where('fld_krs_id', $sesiAktif?->fld_krs_id)
                                 ->get();
                                 
         $scorePhase1 = 0;

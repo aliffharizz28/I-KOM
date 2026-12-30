@@ -260,7 +260,8 @@
         document.getElementById('tugasanFormSection').style.display = 'none';
         document.getElementById('tugasanDetailsSection').style.display = 'block';
 
-        document.getElementById('detailTitle').innerHTML = '<i class="fas fa-tasks"></i> ' + title;
+        document.getElementById('detailTitle').innerHTML = '<i class="fas fa-tasks"></i> ';
+        document.getElementById('detailTitle').append(title);
         document.getElementById('detailDesc').textContent = desc;
         document.getElementById('detailDate').textContent = date;
         document.getElementById('detailJenis').textContent = jenis;
@@ -269,11 +270,10 @@
         // Update URL for "Semak Tugasan Pelajar"
         document.getElementById('btnSemakTugasan').href = "{{ url('/semakanTugasan') }}/" + id;
         
-        if (status === 'Aktif') {
-            document.getElementById('detailStatus').innerHTML = '<span class="status-badge status-aktif">Aktif</span>';
-        } else {
-            document.getElementById('detailStatus').innerHTML = '<span class="status-badge status-tidak-aktif">' + status + '</span>';
-        }
+        const badge = document.createElement('span');
+        badge.className = 'status-badge ' + (status === 'Aktif' ? 'status-aktif' : 'status-tidak-aktif');
+        badge.textContent = status;
+        document.getElementById('detailStatus').replaceChildren(badge);
 
         if (path) {
             document.getElementById('detailFileWrapper').style.display = 'block';

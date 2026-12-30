@@ -11,6 +11,11 @@
             <i class="fas fa-check-circle"></i> {{ session('success') }}
         </div>
     @endif
+    @if(session('error'))
+        <div class="alert alert-danger" style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;">
+            <i class="fas fa-exclamation-circle"></i> {{ session('error') }}
+        </div>
+    @endif
 
     <!-- Top Action Bar -->
     <div class="action-bar">
@@ -209,11 +214,11 @@
         selectBox.className = 'subkriteria-select form-control';
         selectBox.required = true;
 
-        let optionsHtml = '<option value="" disabled selected>Pilih Subkriteria</option>';
+        // Nama ditaip oleh pengguna, jadi dimasukkan sebagai teks dan bukan HTML
+        selectBox.innerHTML = '<option value="" disabled selected>Pilih Subkriteria</option>';
         allSubkriterias.forEach(sub => {
-            optionsHtml += `<option value="${sub.fld_sub_id}">${sub.fld_sub_nama}</option>`;
+            selectBox.add(new Option(sub.fld_sub_nama, sub.fld_sub_id));
         });
-        selectBox.innerHTML = optionsHtml;
         selectBox.addEventListener('change', function() {
             refreshAllDropdowns();
         });
@@ -486,7 +491,8 @@
         })
         .then(data => {
             if (data.success) {
-                successDiv.innerHTML = '<i class="fas fa-check-circle"></i> ' + data.message;
+                successDiv.innerHTML = '<i class="fas fa-check-circle"></i> ';
+                successDiv.append(data.message);
                 successDiv.style.display = 'block';
 
                 // Add the new subkriteria to the global list so dropdowns update
