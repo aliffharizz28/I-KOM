@@ -349,7 +349,6 @@
     }
 
     function calculateGrade(score) {
-        if (score >= 90) return 'A+';
         if (score >= 80) return 'A';
         if (score >= 75) return 'A-';
         if (score >= 70) return 'B+';
