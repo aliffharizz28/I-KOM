@@ -20,6 +20,7 @@ use App\Http\Controllers\subkriteriaController;
 use App\Http\Controllers\SesiKursusController;
 use App\Http\Controllers\tugasanController;
 use App\Http\Controllers\tugasanPelajarController;
+use App\Models\tugasan;
 
 // Login & Auth
 Route::get('/', function () {
@@ -150,8 +151,13 @@ Route::middleware(['auth'])->group(function () {
 // Authenticated File Downloads (files stored in storage/app/private/ via local disk)
 Route::middleware(['auth'])->group(function () {
     Route::get('/file/tugasan/{filename}', function ($filename) {
-        $path = storage_path('app/private/lampiran_tugasan/' . $filename);
-        if (!file_exists($path)) abort(404);
+        // Hanya fail yang direkodkan sebagai lampiran tugasan, supaya fail lain dalam projek tidak boleh dibuka
+        $lampiran = tugasan::where('fld_tgs_file', $filename)->value('fld_tgs_file');
+        abort_unless($lampiran, 404);
+
+        $path = storage_path('app/private/lampiran_tugasan/' . $lampiran);
+        abort_unless(is_file($path), 404);
+
         return response()->file($path);
     })->name('file.tugasan')->where('filename', '[^/]+');
 

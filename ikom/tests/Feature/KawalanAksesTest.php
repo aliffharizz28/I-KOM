@@ -158,3 +158,30 @@ test('fail penghantaran hanya untuk ahli kumpulan dan penyelaras SIG', function 
     ['pelajarS1', 200], ['mtS1', 200], ['penyelarasS1', 200],
     ['rakanS1', 404], ['pelajarS2', 404], ['penyelarasS2', 404], ['admin', 404], [null, 302],
 ]);
+
+// --- Lampiran tugasan ---
+
+test('pautan lampiran hanya memaparkan lampiran tugasan', function (string $laluan, int $status) {
+    $this->app->useStoragePath($storan = sys_get_temp_dir() . '/ikom-ujian-' . uniqid());
+    mkdir($folder = "$storan/app/private/lampiran_tugasan", 0777, true);
+    mkdir("$storan/framework/views", 0777, true);
+    file_put_contents("$folder/1700000000_soalan 1.pdf", 'kandungan');
+    file_put_contents("$folder/tiada_rekod.pdf", 'rahsia');
+    file_put_contents("$storan/rahsia.txt", 'rahsia');
+
+    try {
+        DB::table('tugasan')->insert([
+            'fld_tgs_nama' => 'T1', 'fld_tgs_desc' => '-', 'fld_tgs_tarikh' => '2026-10-10',
+            'fld_tgs_file' => '1700000000_soalan 1.pdf', 'fld_sig_id' => 'S1', 'fld_krs_id' => 2,
+        ]);
+
+        ($this->sebagai)('pelajarS1')->get("/file/tugasan/$laluan")->assertStatus($status);
+    } finally {
+        Illuminate\Support\Facades\File::deleteDirectory($storan);
+    }
+})->with([
+    'lampiran sebenar'       => ['1700000000_soalan%201.pdf', 200],
+    'fail tanpa rekod'       => ['tiada_rekod.pdf', 404],
+    'keluar folder (Windows)' => ['..%5C..%5C..%5Crahsia.txt', 404],
+    'keluar folder (Linux)'  => ['..%2F..%2F..%2Frahsia.txt', 404],
+]);
