@@ -12,20 +12,46 @@ use App\Models\PendaftaranPelajar;
 
 class KehadiranController extends Controller
 {
+    // SIG pengguna: penyelaras ikut lantikan, pelajar ikut pendaftaran sesi aktif
+    private function sigPengguna($user, $sesiAktif)
+    {
+        if ($user->fld_user_role == 2) {
+            return $user->penyelarassig->fld_sig_id ?? null;
+        }
+
+        if ($user->fld_user_role == 3 && $user->pelajar && $sesiAktif) {
+            return PendaftaranPelajar::where('fld_pel_nomat', $user->pelajar->fld_pel_nomat)
+                ->where('fld_krs_id', $sesiAktif->fld_krs_id)
+                ->value('fld_sig_id');
+        }
+
+        return null;
+    }
+
+    // Majlis Tertinggi (MT) ialah pelajar dengan fld_pel_mt = 1
+    private function adalahMT($user): bool
+    {
+        return $user->fld_user_role == 3 && $user->pelajar && $user->pelajar->fld_pel_mt == 1;
+    }
+
+    // Perjumpaan mesti milik SIG pengguna dan sesi kursus yang aktif
+    private function perjumpaanMilikSig(perjumpaan $perjumpaan, $sigId, $sesiAktif): bool
+    {
+        return $sigId && $sesiAktif
+            && $perjumpaan->fld_sig_id == $sigId
+            && $perjumpaan->fld_krs_id == $sesiAktif->fld_krs_id;
+    }
+
+    private function aksesDitolak()
+    {
+        return redirect()->route('kehadiran')->with('error', 'Akses ditolak.');
+    }
+
     public function index()
     {
         $user      = Auth::user();
         $sesiAktif = kursus::getActive();
-        $sigId     = null;
-
-        if ($user->fld_user_role == 2) {
-            $sigId = $user->penyelarassig->fld_sig_id ?? null;
-        } elseif ($user->fld_user_role == 3 && $user->pelajar && $sesiAktif) {
-            $pendaftaran = PendaftaranPelajar::where('fld_pel_nomat', $user->pelajar->fld_pel_nomat)
-                ->where('fld_krs_id', $sesiAktif->fld_krs_id)
-                ->first();
-            $sigId = $pendaftaran->fld_sig_id ?? null;
-        }
+        $sigId     = $this->sigPengguna($user, $sesiAktif);
 
         $perjumpaans = [];
         if ($sigId && $sesiAktif) {
@@ -41,12 +67,10 @@ class KehadiranController extends Controller
     {
         $request->validate(['topik' => 'required|string|max:255', 'tarikh' => 'required|date']);
         $user      = Auth::user();
+        if (!$this->adalahMT($user)) return $this->aksesDitolak();
         $sesiAktif = kursus::getActive();
         if (!$sesiAktif) return redirect()->back()->with('error', 'Tiada sesi kursus aktif.');
-        $pendaftaran = PendaftaranPelajar::where('fld_pel_nomat', $user->pelajar->fld_pel_nomat ?? '')
-            ->where('fld_krs_id', $sesiAktif->fld_krs_id)
-            ->first();
-        $sigId = $pendaftaran->fld_sig_id ?? null;
+        $sigId = $this->sigPengguna($user, $sesiAktif);
         if (!$sigId) return redirect()->back()->with('error', 'Kumpulan SIG tidak ditemui untuk sesi semasa.');
         perjumpaan::create([
             'fld_meet_topik'  => $request->topik,
@@ -63,17 +87,12 @@ class KehadiranController extends Controller
         $perjumpaan = perjumpaan::findOrFail($id);
         $user       = Auth::user();
         $sesiAktif  = kursus::getActive();
-        $sigId      = null;
-        if ($user->fld_user_role == 2) {
-            $sigId = $user->penyelarassig->fld_sig_id ?? null;
-        } elseif ($user->fld_user_role == 3 && $user->pelajar && $sesiAktif) {
-            $pendaftaran = PendaftaranPelajar::where('fld_pel_nomat', $user->pelajar->fld_pel_nomat)
-                ->where('fld_krs_id', $sesiAktif->fld_krs_id)
-                ->first();
-            $sigId = $pendaftaran->fld_sig_id ?? null;
-        }
-        if ($perjumpaan->fld_sig_id !== $sigId) {
-            return redirect()->route('kehadiran')->with('error', 'Akses ditolak.');
+        $sigId      = $this->sigPengguna($user, $sesiAktif);
+
+        // Hanya penyelaras atau MT bagi SIG perjumpaan ini
+        $bolehLihat = $user->fld_user_role == 2 || $this->adalahMT($user);
+        if (!$bolehLihat || !$this->perjumpaanMilikSig($perjumpaan, $sigId, $sesiAktif)) {
+            return $this->aksesDitolak();
         }
 
         $pelajarNomats = PendaftaranPelajar::where('fld_sig_id', $sigId)
@@ -88,9 +107,34 @@ class KehadiranController extends Controller
     public function simpanKehadiran(Request $request, $id)
     {
         $perjumpaan = perjumpaan::findOrFail($id);
-        $kehadirans = $request->input('kehadiran', []); 
+        $user       = Auth::user();
+        $sesiAktif  = kursus::getActive();
+        $sigId      = $this->sigPengguna($user, $sesiAktif);
+
+        if (!$this->adalahMT($user) || !$this->perjumpaanMilikSig($perjumpaan, $sigId, $sesiAktif)) {
+            return $this->aksesDitolak();
+        }
+
+        // Rekod dikunci selepas disahkan oleh penyelaras
+        if ($perjumpaan->fld_meet_verify == 1) {
+            return redirect()->route('kehadiran')->with('error', 'Perjumpaan telah disahkan dan kehadiran tidak boleh diubah.');
+        }
+
+        $request->validate([
+            'kehadiran'   => 'nullable|array',
+            'kehadiran.*' => 'required|in:Hadir,Tidak Hadir',
+        ]);
+        $kehadirans = $request->input('kehadiran') ?? [];
+
+        // Abaikan pelajar yang tidak berdaftar dalam SIG ini
+        $pelajarSah = PendaftaranPelajar::where('fld_sig_id', $sigId)
+            ->where('fld_krs_id', $sesiAktif->fld_krs_id)
+            ->pluck('fld_pel_nomat')
+            ->map(fn($n) => strtoupper(trim($n)));
 
         foreach ($kehadirans as $nomat => $status) {
+            if (!$pelajarSah->contains(strtoupper(trim($nomat)))) continue;
+
             kehadiran::updateOrCreate(
                 ['fld_meet_id' => $id, 'fld_pel_nomat' => $nomat],
                 ['fld_hdr_status' => $status]
@@ -103,10 +147,13 @@ class KehadiranController extends Controller
     public function sahkanKehadiran($id)
     {
         $perjumpaan = perjumpaan::findOrFail($id);
-        $user = Auth::user();
+        $user       = Auth::user();
+        $sesiAktif  = kursus::getActive();
+        $sigId      = $this->sigPengguna($user, $sesiAktif);
 
-        if ($user->fld_user_role != 2) {
-            return redirect()->route('kehadiran')->with('error', 'Akses ditolak.');
+        // Hanya penyelaras bagi SIG perjumpaan ini
+        if ($user->fld_user_role != 2 || !$this->perjumpaanMilikSig($perjumpaan, $sigId, $sesiAktif)) {
+            return $this->aksesDitolak();
         }
 
         $perjumpaan->fld_meet_verify = 1;
@@ -281,27 +328,17 @@ class KehadiranController extends Controller
     public function destroyPerjumpaan($id)
     {
         $user = Auth::user();
-        if ($user->fld_user_role != 3) {
-            return redirect()->route('kehadiran')->with('error', 'Akses ditolak.');
-        }
-
+        $sesiAktif  = kursus::getActive();
+        $sigId      = $this->sigPengguna($user, $sesiAktif);
         $perjumpaan = perjumpaan::findOrFail($id);
+
+        if (!$this->adalahMT($user) || !$this->perjumpaanMilikSig($perjumpaan, $sigId, $sesiAktif)) {
+            return $this->aksesDitolak();
+        }
 
         // Hanya boleh padam jika belum disahkan
         if ($perjumpaan->fld_meet_verify == 1) {
             return redirect()->route('kehadiran')->with('error', 'Perjumpaan telah disahkan dan tidak boleh dipadam.');
-        }
-
-        $sesiAktif = kursus::getActive();
-        $pendaftaran = $user->pelajar && $sesiAktif
-            ? PendaftaranPelajar::where('fld_pel_nomat', $user->pelajar->fld_pel_nomat)
-                ->where('fld_krs_id', $sesiAktif->fld_krs_id)
-                ->first()
-            : null;
-        $sigId = $pendaftaran->fld_sig_id ?? null;
-
-        if ($perjumpaan->fld_sig_id !== $sigId) {
-            return redirect()->route('kehadiran')->with('error', 'Akses ditolak.');
         }
 
         // Delete associated kehadirans first
