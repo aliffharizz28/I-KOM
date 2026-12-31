@@ -16,3 +16,6 @@ ikom/public/lampiran_penghantaran/
 ikom/vendor/
 ikom/node_modules/
 ikom/.env
+
+# Gambar pelajar (data peribadi)
+ikom/public/pic/[A-Za-z][0-9]*.jpg
